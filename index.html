@@ -674,7 +674,10 @@
       <section id="screenKandang" class="screen-view p-4 space-y-4 flex-1 hidden fade-in">
         <div class="flex items-center justify-between">
           <div>
-            <h3 class="text-sm font-bold text-slate-900">Daftar Kelolaan Kandang</h3>
+            <div class="flex items-center gap-2">
+              <h3 class="text-sm font-bold text-slate-900">Daftar Kelolaan Kandang</h3>
+              <span id="badgeSlotKandang" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">1 / 3 Kandang</span>
+            </div>
             <p class="text-[11px] text-slate-500" id="kandangSubSummary">Status: Bersih (Belum Ada Flok Berjalan)</p>
           </div>
           <button id="btnTambahKandangInScreen" onclick="openModalTambahKandang()" class="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-300 px-3 py-1.5 rounded-xl hover:bg-emerald-100 transition-colors flex items-center gap-1.5">
@@ -854,7 +857,10 @@
               --
             </div>
             <div>
-              <h4 class="text-sm font-bold text-slate-900" id="akunNamaUser">-</h4>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h4 class="text-sm font-bold text-slate-900" id="akunNamaUser">-</h4>
+                <span id="akunTierBadge" class="hidden text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">🥉 Tier Standar</span>
+              </div>
               <p class="text-xs text-slate-500" id="akunRoleDesc">-</p>
             </div>
           </div>
@@ -869,7 +875,7 @@
           </div>
         </div>
 
-        <!-- CARD MANAJEMEN TIM ANAK KANDANG (EKSKLUSIF OWNER - MAKSIMAL 3 AKUN) -->
+        <!-- CARD MANAJEMEN TIM ANAK KANDANG (EKSKLUSIF OWNER) -->
         <div id="cardManajemenAnakKandang" class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
           <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
             <div>
@@ -877,7 +883,7 @@
                 <span class="text-sm">👥</span>
                 <h4 class="text-xs font-bold text-slate-900">Manajemen Tim Anak Kandang</h4>
               </div>
-              <p class="text-[10px] text-slate-500">Hanya Owner yang berhak membuat akun petugas kandang (Maks. 3 akun)</p>
+              <p class="text-[10px] text-slate-500" id="akunAKSubDesc">Hanya Owner yang berhak membuat akun petugas kandang (Maks. 3 akun)</p>
             </div>
             <span id="badgeSlotAnakKandang" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200">
               1 / 3 Akun Terpakai
@@ -1611,6 +1617,61 @@
       <div class="pt-2 border-t border-slate-100">
         <button type="button" onclick="closeModalPrintChoice()" class="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors">
           Batal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL UPGRADE TIER AKUN OWNER ================= -->
+  <div id="modalTierUpgrade" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden fade-in">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-5 space-y-4 shadow-2xl border border-slate-100">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold text-base">💎</span>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900" id="modalUpgradeTitle">Batas Kuota Tercapai</h3>
+            <p class="text-[10px] text-slate-500" id="modalUpgradeSubtitle">Upgrade Tier untuk menambah kapasitas</p>
+          </div>
+        </div>
+        <button onclick="closeModalTierUpgrade()" class="text-slate-400 hover:text-slate-700 text-lg font-bold">×</button>
+      </div>
+
+      <div class="space-y-3 text-xs">
+        <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 text-amber-900 space-y-1.5" id="modalUpgradeAlertBox">
+          <p class="font-bold text-[11px]" id="modalUpgradeCurrentTierText">Akun Anda saat ini: 🥉 Tier Standar</p>
+          <p class="text-[10px] text-amber-800 leading-relaxed" id="modalUpgradeReasonText">
+            Anda telah mencapai batas maksimal kuota untuk paket Anda saat ini.
+          </p>
+        </div>
+
+        <!-- Perbandingan Tier -->
+        <div class="space-y-1.5">
+          <span class="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Pilihan Paket Upgrade:</span>
+          
+          <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+            <div>
+              <span class="font-bold text-slate-800 block text-xs">🥈 Tier Pro</span>
+              <span class="text-[10px] text-slate-500">Maks. 8 Kandang • 8 Anak Kandang</span>
+            </div>
+            <span class="text-[9px] font-bold px-2 py-0.5 rounded bg-sky-100 text-sky-800">Rekomendasi</span>
+          </div>
+
+          <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between">
+            <div>
+              <span class="font-bold text-slate-800 block text-xs">🥇 Tier Juragan</span>
+              <span class="text-[10px] text-slate-500">Unlimited Kandang & Anak Kandang</span>
+            </div>
+            <span class="text-[9px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">Enterprise</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="pt-2 border-t border-slate-100 flex flex-col gap-2">
+        <button type="button" onclick="contactMasterForUpgrade()" class="w-full py-2.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 active:scale-98">
+          <span>📲</span> <span>Hubungi Master Developer via WA</span>
+        </button>
+        <button type="button" onclick="closeModalTierUpgrade()" class="w-full py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors">
+          Tutup
         </button>
       </div>
     </div>
