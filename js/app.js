@@ -371,6 +371,7 @@ function navigateTo(screenName) {
   // Layar Login
   if (screenName === 'login') {
     document.getElementById('screenLogin').classList.remove('hidden');
+    renderKandangDropdowns();
     return;
   }
 
@@ -1101,9 +1102,6 @@ async function submitTambahAnakKandang() {
     openModalTierUpgrade('anak_kandang', list.length, tierInfo);
     return;
   }
-    closeModalTambahAnakKandang();
-    return;
-  }
 
   const nama = document.getElementById('inputTambahNamaAK')?.value.trim();
   const userInput = (document.getElementById('inputTambahUserAK')?.value || '').trim();
@@ -1176,8 +1174,32 @@ async function renderLoginQuickAccess() {
 
 function selectLoginAccount() {}
 
-function handleLogout() {
+async function handleLogout() {
   clearSession();
+
+  // 1. Tutup semua modal & backdrop yang mungkin masih aktif
+  document.querySelectorAll('.fixed[id^="modal"]').forEach(m => m.classList.add('hidden'));
+
+  // 2. Bersihkan atribut mode cetak jika ada
+  document.body.removeAttribute('data-print-mode');
+
+  // 3. Segarkan opsi dropdown kandang agar selalu terisi dan tidak kosong
+  await renderKandangDropdowns();
+
+  // 4. Bersihkan nilai input login
+  const opWA = document.getElementById('loginOperatorWA');
+  const opPin = document.getElementById('loginPinKandang');
+  const owUser = document.getElementById('loginOwnerUser');
+  const owPin = document.getElementById('loginOwnerPass');
+  if (opWA) opWA.value = '';
+  if (opPin) opPin.value = '';
+  if (owUser) owUser.value = '';
+  if (owPin) owPin.value = '';
+
+  // 5. Kembalikan tab login ke default (kandang)
+  switchLoginTab('kandang');
+
+  // 6. Arahkan ke Layar Login
   navigateTo('login');
   showToast('Sesi Berakhir: Anda telah keluar ke Layar Login.');
 }

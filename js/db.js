@@ -57,6 +57,20 @@ function openDB() {
 
 // Inisialisasi data bawaan jika pertama kali dibuka
 async function seedInitialData(db) {
+  // 0. Pastikan Kandang Utama (Kandang 01) selalu tersedia jika belum ada kandang terdaftar
+  const kandangs = await getAllRecords(db, 'kandang');
+  if (!kandangs || kandangs.length === 0) {
+    await putRecord(db, 'kandang', {
+      id: 'k01',
+      nama: 'Kandang 01',
+      tipe: 'Closed House',
+      kapasitas: 5000,
+      status: 'kosong',
+      operator_default: '-',
+      operator_wa: ''
+    });
+  }
+
   // Kunci Akses Dashboard Khusus Master Developer (Hanya diketahui oleh "Gua")
   const masterPass = await getRecord(db, 'settings', 'master_passcode');
   if (!masterPass) {
@@ -76,25 +90,33 @@ async function seedInitialData(db) {
     });
   }
 
-  // Pointer Akun Owner Aktif (Kosong saat awal sebelum login)
-  await putRecord(db, 'settings', {
-    key: 'owner_account',
-    _val: null
-  });
+  // Pointer Akun Owner Aktif
+  const curOwner = await getRecord(db, 'settings', 'owner_account');
+  if (curOwner === undefined) {
+    await putRecord(db, 'settings', {
+      key: 'owner_account',
+      _val: null
+    });
+  }
 
-  // Daftar Akun Anak Kandang (Dikelola Eksklusif oleh Owner - Maksimal 3 Akun)
-  // Awalnya KOSONG sampai Owner membuatnya di Menu Akun.
-  await putRecord(db, 'settings', {
-    key: 'anak_kandang_list',
-    _val: []
-  });
+  // Daftar Akun Anak Kandang (Dikelola Eksklusif oleh Owner - Sesuai Kuota Tier)
+  const akList = await getRecord(db, 'settings', 'anak_kandang_list');
+  if (!akList) {
+    await putRecord(db, 'settings', {
+      key: 'anak_kandang_list',
+      _val: []
+    });
+  }
 
   // Status Sinkronisasi
-  await putRecord(db, 'settings', {
-    key: 'cloud_sync',
-    enabled: false,
-    farm_id: 'kandang-01-flokio'
-  });
+  const syncSetting = await getRecord(db, 'settings', 'cloud_sync');
+  if (!syncSetting) {
+    await putRecord(db, 'settings', {
+      key: 'cloud_sync',
+      enabled: false,
+      farm_id: 'kandang-01-flokio'
+    });
+  }
 }
 
 // Helper: Simpan data (Upsert)
@@ -285,14 +307,18 @@ window.FlokioDB = {
         await clearStore(db, 'kandang');
       }
 
-      // Bersihkan kandang k01/k02 legacy jika belum ada flok riil
+      // Pastikan selalu ada minimal Kandang 01 jika belum ada kandang
       const kandangList = await getAllRecords(db, 'kandang');
-      if (floks.length === 0 && kandangList.some(k => k.id === 'k01' || k.id === 'k02')) {
-        for (const k of kandangList) {
-          if (k.id === 'k01' || k.id === 'k02') {
-            await deleteRecord(db, 'kandang', k.id);
-          }
-        }
+      if (!kandangList || kandangList.length === 0) {
+        await putRecord(db, 'kandang', {
+          id: 'k01',
+          nama: 'Kandang 01',
+          tipe: 'Closed House',
+          kapasitas: 5000,
+          status: 'kosong',
+          operator_default: '-',
+          operator_wa: ''
+        });
       }
 
       const penjaga = await getRecord(db, 'settings', 'current_penjaga');
