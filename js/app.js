@@ -26,8 +26,47 @@ let currentOwner = {
   nama: 'Indra',
   farm: 'Peternakan',
   user: 'indra',
-  wa: ''
+  wa: '',
+  tier: 'standar',
+  quota_kandang: 3,
+  quota_ak: 3
 };
+
+// ================= STRUKTUR TIER LISENSI OWNER (MEMBERSHIP SAAS) =================
+const OWNER_TIERS = {
+  standar: {
+    id: 'standar',
+    nama: 'Tier Standar',
+    badge: '🥉 Tier Standar',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    maxKandang: 3,
+    maxAnakKandang: 3,
+    desc: 'Paket Pemula (Maks. 3 Kandang & 3 Anak Kandang)'
+  },
+  pro: {
+    id: 'pro',
+    nama: 'Tier Pro',
+    badge: '🥈 Tier Pro',
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200',
+    maxKandang: 8,
+    maxAnakKandang: 8,
+    desc: 'Paket Bisnis (Maks. 8 Kandang & 8 Anak Kandang)'
+  },
+  juragan: {
+    id: 'juragan',
+    nama: 'Tier Juragan',
+    badge: '🥇 Tier Juragan',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    maxKandang: 50,
+    maxAnakKandang: 50,
+    desc: 'Paket Enterprise (Unlimited Kandang & Anak Kandang)'
+  }
+};
+
+function getActiveOwnerTier() {
+  const tierKey = (currentOwner && currentOwner.tier) ? currentOwner.tier.toLowerCase() : 'standar';
+  return OWNER_TIERS[tierKey] || OWNER_TIERS.standar;
+}
 
 // ================= SESI PENGGUNA (PERSISTENCE ANTI-LOGOUT REFRESH) =================
 const SESSION_KEY = 'flokio_user_session';
@@ -627,6 +666,12 @@ async function submitLogin(role) {
       return;
     }
 
+    if (!matchedOwner.tier) {
+      matchedOwner.tier = 'standar';
+      matchedOwner.quota_kandang = 3;
+      matchedOwner.quota_ak = 3;
+    }
+
     currentOwner = matchedOwner;
     await FlokioDB.saveSetting('owner_account', matchedOwner);
     saveSession('owner', 'beranda');
@@ -943,36 +988,49 @@ async function renderBerandaAnakKandangList() {
 async function renderManajemenAnakKandang() {
   const listContainer = document.getElementById('listAnakKandang');
   const badgeSlot = document.getElementById('badgeSlotAnakKandang');
+  const subDesc = document.getElementById('akunAKSubDesc');
   const btnTambah = document.getElementById('btnBukaModalTambahAK');
   if (!listContainer) return;
 
   const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
   const count = list.length;
-  const max = 3;
+  const tierInfo = getActiveOwnerTier();
+  const max = tierInfo.maxAnakKandang;
+  const isUnlimited = max >= 50;
+
+  if (subDesc) {
+    subDesc.innerText = isUnlimited
+      ? `Hanya Owner yang berhak membuat akun petugas kandang (Unlimited • ${tierInfo.badge})`
+      : `Hanya Owner yang berhak membuat akun petugas kandang (Maks. ${max} akun • ${tierInfo.badge})`;
+  }
 
   if (badgeSlot) {
-    badgeSlot.innerText = `${count} / ${max} Akun ${count >= max ? '(Penuh)' : 'Terpakai'}`;
-    badgeSlot.className = count >= max 
+    badgeSlot.innerText = isUnlimited
+      ? `${count} Akun Terpakai (Unlimited)`
+      : `${count} / ${max} Akun ${count >= max ? '(Penuh)' : 'Terpakai'}`;
+    badgeSlot.className = (!isUnlimited && count >= max)
       ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200'
       : 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200';
   }
 
   if (btnTambah) {
-    if (count >= max) {
-      btnTambah.disabled = true;
-      btnTambah.className = 'w-full py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-400 font-bold text-xs flex items-center justify-center gap-1.5 cursor-not-allowed';
-      btnTambah.innerHTML = '<span>🔒</span> <span>Batas Maksimal 3 Akun Tercapai</span>';
+    if (!isUnlimited && count >= max) {
+      btnTambah.disabled = false;
+      btnTambah.onclick = () => openModalTierUpgrade('anak_kandang', count, tierInfo);
+      btnTambah.className = 'w-full py-2.5 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 transition-colors cursor-pointer';
+      btnTambah.innerHTML = `<span>🔒</span> <span>Batas Maksimal ${max} Akun Tercapai (Klik untuk Upgrade Tier 🚀)</span>`;
     } else {
       btnTambah.disabled = false;
+      btnTambah.onclick = openModalTambahAnakKandang;
       btnTambah.className = 'w-full py-2.5 rounded-xl border border-dashed border-sky-300 bg-sky-50/60 hover:bg-sky-100 text-sky-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer';
-      btnTambah.innerHTML = `<span>➕</span> <span>Tambah Akun Anak Kandang Baru (${max - count} slot tersisa)</span>`;
+      btnTambah.innerHTML = `<span>➕</span> <span>Tambah Akun Anak Kandang Baru (${isUnlimited ? 'Slot Unlimited' : (max - count) + ' slot tersisa'})</span>`;
     }
   }
 
   if (count === 0) {
     listContainer.innerHTML = `
       <div class="p-3 text-center text-slate-400 bg-slate-50 border border-dashed border-slate-200 rounded-xl">
-        Belum ada akun anak kandang terdaftar. Klik tombol tambah di bawah untuk mendaftarkan petugas (maks. 3 akun).
+        Belum ada akun anak kandang terdaftar. Klik tombol tambah di bawah untuk mendaftarkan petugas (${isUnlimited ? 'Unlimited' : 'maks. ' + max + ' akun'}).
       </div>
     `;
     return;
@@ -1007,13 +1065,19 @@ async function renderManajemenAnakKandang() {
 
 async function openModalTambahAnakKandang() {
   const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
-  if (list.length >= 3) {
-    alert('Batas Kuota Penuh: Owner hanya dapat membuat maksimal 3 akun anak kandang!\n\nSilakan hapus salah satu akun yang ada terlebih dahulu jika ingin mendaftarkan petugas baru.');
+  const tierInfo = getActiveOwnerTier();
+  if (tierInfo.maxAnakKandang < 50 && list.length >= tierInfo.maxAnakKandang) {
+    openModalTierUpgrade('anak_kandang', list.length, tierInfo);
     return;
   }
 
   const sub = document.getElementById('modalTambahAnakKandangSubtitle');
-  if (sub) sub.innerText = `Slot tersisa: ${3 - list.length} dari 3 akun`;
+  if (sub) {
+    const isUnlimited = tierInfo.maxAnakKandang >= 50;
+    sub.innerText = isUnlimited
+      ? `Slot: Bebas / Unlimited (${tierInfo.badge})`
+      : `Slot tersisa: ${Math.max(0, tierInfo.maxAnakKandang - list.length)} dari ${tierInfo.maxAnakKandang} akun (${tierInfo.badge})`;
+  }
 
   if (document.getElementById('inputTambahNamaAK')) document.getElementById('inputTambahNamaAK').value = '';
   if (document.getElementById('inputTambahUserAK')) document.getElementById('inputTambahUserAK').value = '';
@@ -1031,8 +1095,12 @@ function closeModalTambahAnakKandang() {
 
 async function submitTambahAnakKandang() {
   const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
-  if (list.length >= 3) {
-    alert('⚠️ Batas Maksimal Tercapai: Owner hanya dapat membuat maksimal 3 akun anak kandang!');
+  const tierInfo = getActiveOwnerTier();
+  if (tierInfo.maxAnakKandang < 50 && list.length >= tierInfo.maxAnakKandang) {
+    closeModalTambahAnakKandang();
+    openModalTierUpgrade('anak_kandang', list.length, tierInfo);
+    return;
+  }
     closeModalTambahAnakKandang();
     return;
   }
@@ -1599,15 +1667,27 @@ async function renderAkunView() {
   if (currentRole === 'owner') {
     const owner = (currentOwner && currentOwner.nama) ? currentOwner : await FlokioDB.getSetting('owner_account');
     const ownerName = owner ? owner.nama : 'Owner';
+    const tierInfo = getActiveOwnerTier();
     const initials = ownerName.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
     if (avatar) avatar.innerText = initials || 'OW';
     if (nama) nama.innerText = ownerName;
-    if (desc) desc.innerText = `Akses Penuh: Manajemen Flok, Audit Panen & Tim Kandang (WA: ${owner ? owner.wa : '-'})`;
+
+    const tierBadgeEl = document.getElementById('akunTierBadge');
+    if (tierBadgeEl) {
+      tierBadgeEl.classList.remove('hidden');
+      tierBadgeEl.innerText = tierInfo.badge;
+      tierBadgeEl.className = `text-[10px] font-bold px-2 py-0.5 rounded-full border ${tierInfo.badgeClass}`;
+    }
+
+    const limitText = tierInfo.maxKandang >= 50 ? 'Unlimited Kandang & Petugas' : `Maks. ${tierInfo.maxKandang} Kandang & ${tierInfo.maxAnakKandang} Petugas`;
+    if (desc) desc.innerText = `Akses Penuh: Manajemen Flok, Audit Panen & Tim Kandang (${limitText})`;
     if (targetLabel) targetLabel.innerText = 'Anak Kandang';
     if (cardManajemenAK) cardManajemenAK.classList.remove('hidden');
     if (btnEditOwner) btnEditOwner.classList.remove('hidden');
     await renderManajemenAnakKandang();
   } else {
+    const tierBadgeEl = document.getElementById('akunTierBadge');
+    if (tierBadgeEl) tierBadgeEl.classList.add('hidden');
     if (avatar) avatar.innerText = currentPenjaga.nama.substring(0, 2).toUpperCase();
     if (nama) nama.innerText = currentPenjaga.nama;
     const kandangLabel = currentPenjaga.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01';
@@ -2972,7 +3052,13 @@ async function onSelectKandang(kandangId) {
   showToast(`Beralih ke Gedung ${kName}`);
 }
 
-function openModalTambahKandang() {
+async function openModalTambahKandang() {
+  const allK = (await FlokioDB.getAllKandang()) || [];
+  const tierInfo = getActiveOwnerTier();
+  if (tierInfo.maxKandang < 50 && allK.length >= tierInfo.maxKandang) {
+    openModalTierUpgrade('kandang', allK.length, tierInfo);
+    return;
+  }
   const modal = document.getElementById('modalTambahKandang');
   if (modal) modal.classList.remove('hidden');
 }
@@ -2983,6 +3069,14 @@ function closeModalTambahKandang() {
 }
 
 async function submitTambahKandang() {
+  const allK = (await FlokioDB.getAllKandang()) || [];
+  const tierInfo = getActiveOwnerTier();
+  if (tierInfo.maxKandang < 50 && allK.length >= tierInfo.maxKandang) {
+    closeModalTambahKandang();
+    openModalTierUpgrade('kandang', allK.length, tierInfo);
+    return;
+  }
+
   const nameInput = document.getElementById('inputNewKandangName');
   const kapInput = document.getElementById('inputNewKandangKap');
   const name = (nameInput?.value || '').trim() || 'Kandang 01';
@@ -3030,11 +3124,23 @@ async function hapusKandang(id) {
 async function renderKandangScreen() {
   const container = document.getElementById('kandangListContainer');
   const summary = document.getElementById('kandangSubSummary');
+  const badgeSlotK = document.getElementById('badgeSlotKandang');
   if (!container) return;
 
   const list = (await FlokioDB.getAllKandang()) || [];
+  const tierInfo = getActiveOwnerTier();
+  const maxK = tierInfo.maxKandang;
+  const isUnlimited = maxK >= 50;
+
   if (summary) {
     summary.innerText = list.length === 0 ? 'Status: Bersih (Belum Ada Kandang Terdaftar)' : `Total: ${list.length} Kandang Terdaftar`;
+  }
+
+  if (badgeSlotK) {
+    badgeSlotK.innerText = isUnlimited ? `${list.length} Kandang (Unlimited)` : `${list.length} / ${maxK} Kandang (${tierInfo.badge})`;
+    badgeSlotK.className = (!isUnlimited && list.length >= maxK)
+      ? 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200'
+      : 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200';
   }
 
   if (list.length === 0) {
@@ -3299,4 +3405,56 @@ function showToast(msg) {
     toast.classList.remove('opacity-100');
     toast.classList.add('opacity-0');
   }, 2800);
+}
+
+// ================= MODAL UPGRADE TIER AKUN OWNER =================
+let currentUpgradeType = 'kandang';
+
+function openModalTierUpgrade(type, currentCount, tierInfo) {
+  currentUpgradeType = type;
+  const modal = document.getElementById('modalTierUpgrade');
+  const title = document.getElementById('modalUpgradeTitle');
+  const sub = document.getElementById('modalUpgradeSubtitle');
+  const curText = document.getElementById('modalUpgradeCurrentTierText');
+  const reasonText = document.getElementById('modalUpgradeReasonText');
+
+  const isKandang = type === 'kandang';
+  const tier = tierInfo || getActiveOwnerTier();
+
+  if (title) title.innerText = isKandang ? '🔒 Kuota Kandang Penuh' : '🔒 Kuota Anak Kandang Penuh';
+  if (sub) sub.innerText = isKandang ? `Maksimal ${tier.maxKandang} Kandang tercapai` : `Maksimal ${tier.maxAnakKandang} Petugas tercapai`;
+  if (curText) curText.innerText = `Akun Anda saat ini: ${tier.badge}`;
+  if (reasonText) {
+    reasonText.innerHTML = isKandang
+      ? `Anda telah mendaftarkan <strong>${currentCount} dari ${tier.maxKandang} kandang</strong> yang diizinkan pada paket ${tier.nama}. Silakan upgrade akun Anda ke Tier Pro atau Tier Juragan untuk menambah gedung kandang baru.`
+      : `Anda telah mendaftarkan <strong>${currentCount} dari ${tier.maxAnakKandang} akun anak kandang</strong>. Silakan upgrade akun Anda ke Tier Pro atau Tier Juragan untuk menambah petugas kandang baru.`;
+  }
+
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeModalTierUpgrade() {
+  const modal = document.getElementById('modalTierUpgrade');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function contactMasterForUpgrade() {
+  closeModalTierUpgrade();
+  const owner = (currentOwner && currentOwner.nama) ? currentOwner : await FlokioDB.getSetting('owner_account');
+  const ownerName = owner ? owner.nama : 'Indra';
+  const farmName = owner ? (owner.farm || 'Peternakan Broiler') : 'Peternakan';
+  const tier = getActiveOwnerTier();
+
+  const msgText = encodeURIComponent(
+    `Halo Master Developer Flokio,\n\n` +
+    `Saya *${ownerName}* (Owner Farm: *${farmName}*).\n` +
+    `Saat ini akun saya terdaftar di *${tier.badge}*.\n\n` +
+    `Saya ingin mengajukan *UPGRADE TIER AKUN FLOKIO* ke Tier Pro / Tier Juragan agar dapat menambah kapasitas ${currentUpgradeType === 'kandang' ? 'kandang baru' : 'petugas anak kandang baru'}.\n\n` +
+    `Mohon info panduan dan aktivasi lisensinya. Terima kasih!`
+  );
+
+  const masterWA = (await FlokioDB.getSetting('master_dev_wa')) || '';
+  const cleanPhone = masterWA ? masterWA.replace(/\D/g, '') : '';
+  const url = cleanPhone ? `https://wa.me/${cleanPhone}?text=${msgText}` : `https://wa.me/?text=${msgText}`;
+  window.open(url, '_blank');
 }
