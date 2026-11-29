@@ -586,6 +586,41 @@ async function ensureAuthData() {
       }
     }
 
+    // Sinkronkan akun terdaftar dari repositori (data/owners.json) agar bisa otomatis login di semua perangkat
+    try {
+      const res = await fetch('./data/owners.json?t=' + Date.now());
+      if (res.ok) {
+        const repoOwners = await res.json();
+        if (Array.isArray(repoOwners) && repoOwners.length > 0) {
+          let currentList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+          if (!Array.isArray(currentList)) currentList = [];
+          let isChanged = false;
+          for (const ro of repoOwners) {
+            if (!ro || (!ro.user && !ro.wa)) continue;
+            const roUser = (ro.user || '').trim().toLowerCase();
+            const roWA = (ro.wa || '').replace(/\D/g, '');
+            const idx = currentList.findIndex(o => {
+              const oUser = (o.user || '').trim().toLowerCase();
+              const oWA = (o.wa || '').replace(/\D/g, '');
+              return (roUser && oUser === roUser) || (roWA && oWA === roWA);
+            });
+            if (idx >= 0) {
+              currentList[idx] = { ...currentList[idx], ...ro };
+              isChanged = true;
+            } else {
+              currentList.push(ro);
+              isChanged = true;
+            }
+          }
+          if (isChanged) {
+            ownerList = currentList;
+            await FlokioDB.saveSetting('owner_accounts_list', currentList);
+            localStorage.setItem('flokio_owner_accounts', JSON.stringify(currentList));
+          }
+        }
+      }
+    } catch (_) {}
+
     const savedOwner = await FlokioDB.getSetting('owner_account');
     if (savedOwner && savedOwner.nama) {
       currentOwner = savedOwner;
@@ -649,6 +684,26 @@ async function checkActivationHash() {
   } catch (err) {
     console.warn('[Activation] Gagal memproses token aktivasi:', err);
   }
+}
+
+// Buka dialog untuk tempel token / link aktivasi secara manual pada perangkat baru
+function promptManualActivation() {
+  const input = prompt(
+    "🔑 AKTIVASI AKUN OWNER DI PERANGKAT BARU\n\n" +
+    "Tempelkan (Paste) Link Aktivasi atau Kode Token yang Anda dapatkan dari Master Developer (Gua):\n" +
+    "(Contoh: https://.../index.html#activate=... ATAU kode token langsung)"
+  );
+  if (!input) return;
+  let token = input.trim();
+  if (token.includes('activate=')) {
+    token = token.split('activate=')[1]?.split('&')[0];
+  }
+  if (!token) {
+    alert("Format link atau token aktivasi tidak valid!");
+    return;
+  }
+  window.location.hash = 'activate=' + token;
+  checkActivationHash();
 }
 
 async function submitLogin(role) {
@@ -740,7 +795,7 @@ async function submitLogin(role) {
 
     const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
     if (!Array.isArray(ownersList) || ownersList.length === 0) {
-      alert('⛔ AKSES DITOLAK: Belum ada akun Owner yang dibuat!\n\nAkun Owner HANYA BISA DIGUNAKAN ketika sudah dibuat dan diotorisasi oleh Master Developer (Gua) di Dashboard Khusus.\n\nSilakan buka Dashboard Khusus Master Developer (master.html) untuk membuat akun Owner.');
+      alert('⛔ AKSES DITOLAK: Belum ada akun Owner di perangkat ini!\n\nKarena Flokio berjalan offline-first (database tersimpan di memori perangkat lokal), akun yang baru dibuat di laptop/perangkat lain perlu diaktifkan terlebih dahulu di perangkat ini:\n\n1. Buka Link Aktivasi dari Master Developer pada perangkat (tablet) ini,\n2. ATAU klik tombol "Aktivasi Akun di Perangkat Ini" di bawah form login dan tempelkan link/token aktivasi,\n3. ATAU buka Portal Master Developer (master.html) di perangkat ini untuk mendaftarkan akun.');
       return;
     }
 
@@ -766,7 +821,7 @@ async function submitLogin(role) {
     });
 
     if (!matchedOwner) {
-      alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" tidak terdaftar sebagai Owner yang sah.\n\nAkun Owner HANYA BISA DIGUNAKAN ketika sudah dibuat oleh Master Developer (Gua) di Dashboard Khusus Master.\n\nCatatan: Ejaan User ID tidak case-sensitif (bisa huruf besar maupun kecil).`);
+      alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" belum terdaftar di perangkat ini.\n\nJika Anda baru membuat akun ini di laptop atau perangkat lain, silakan:\n1. Buka Link Aktivasi dari Master Developer pada perangkat (tablet) ini,\n2. ATAU klik tombol "Aktivasi Akun di Perangkat Ini" di bawah form login dan tempelkan token aktivasi,\n3. ATAU daftarkan akun di Portal Master (master.html) pada perangkat ini.`);
       return;
     }
 
