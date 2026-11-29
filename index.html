@@ -162,12 +162,15 @@
             </div>
 
             <div>
-              <label class="block text-[11px] font-bold text-slate-700 mb-1">No. WhatsApp Terdaftar</label>
-              <div class="relative">
-                <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-xs text-slate-400">📱</span>
-                <input type="tel" id="loginOperatorWA" value="" placeholder="08xxxxxxxxxx" class="w-full h-10 bg-white border border-slate-200 rounded-xl pl-9 pr-3 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+              <div class="flex items-center justify-between mb-1">
+                <label class="block text-[11px] font-bold text-slate-700">User ID Anak Kandang</label>
+                <span class="text-[9px] text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded font-medium">Bebas Kapital</span>
               </div>
-              <p class="text-[10px] text-slate-400 mt-1">Masukkan No. WhatsApp yang telah didaftarkan Owner.</p>
+              <div class="relative">
+                <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-xs text-slate-400">👤</span>
+                <input type="text" id="loginOperatorWA" value="" placeholder="Contoh: asep atau asep01" class="w-full h-10 bg-white border border-slate-200 rounded-xl pl-9 pr-3 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+              </div>
+              <p class="text-[10px] text-slate-400 mt-1">Masukkan User ID yang telah didaftarkan Owner.</p>
             </div>
 
             <div>
@@ -1549,12 +1552,16 @@
           <input type="text" id="inputTambahNamaAK" placeholder="Contoh: Asep Sunandar" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
         </div>
         <div>
-          <label class="block font-bold text-slate-700 mb-1">User ID / Username (Opsional, untuk Login)</label>
-          <input type="text" id="inputTambahUserAK" placeholder="Contoh: asep (tidak peka huruf kapital)" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+          <div class="flex items-center justify-between mb-1">
+            <label class="block font-bold text-slate-700">User ID Petugas (Wajib untuk Login)</label>
+            <span class="text-[9px] text-sky-700 bg-sky-50 border border-sky-200 px-1.5 py-0.5 rounded font-medium">Bebas Kapital</span>
+          </div>
+          <input type="text" id="inputTambahUserAK" placeholder="Contoh: asep atau asep01" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+          <p class="text-[10px] text-slate-400 mt-1">User ID ini yang akan digunakan anak kandang saat login.</p>
         </div>
         <div>
-          <label class="block font-bold text-slate-700 mb-1">No. WhatsApp Aktif (Untuk Login)</label>
-          <input type="tel" id="inputTambahWAAK" placeholder="08xxxxxxxxxx" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+          <label class="block font-bold text-slate-700 mb-1">No. WhatsApp Petugas (Opsional)</label>
+          <input type="tel" id="inputTambahWAAK" placeholder="08xxxxxxxxxx (opsional)" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
         </div>
         <div>
           <label class="block font-bold text-slate-700 mb-1">Penugasan Kandang</label>
@@ -1689,8 +1696,8 @@
     Aksi Berhasil
   </div>
 
-  <!-- Application Scripts (Bust Cache v19) -->
-  <script src="./js/db.js?v=19"></script>
-  <script src="./js/app.js?v=19"></script>
+  <!-- Application Scripts (Bust Cache v20) -->
+  <script src="./js/db.js?v=20"></script>
+  <script src="./js/app.js?v=20"></script>
 </body>
 </html>

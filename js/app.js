@@ -327,17 +327,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Muat data penjaga aktif jika ada
     const akList = (await FlokioDB.getSetting('anak_kandang_list')) || [];
     const savedPenjaga = await FlokioDB.getSetting('current_penjaga');
-    if (savedPenjaga && savedPenjaga.nama && savedPenjaga.wa) {
+    if (savedPenjaga && savedPenjaga.nama) {
       currentPenjaga.nama = savedPenjaga.nama;
-      currentPenjaga.wa = savedPenjaga.wa;
+      currentPenjaga.user = savedPenjaga.user || savedPenjaga.nama.replace(/\s+/g, '').toLowerCase();
+      currentPenjaga.wa = savedPenjaga.wa || '';
       currentPenjaga.kandang_id = savedPenjaga.kandang_id || 'k01';
     } else if (akList.length > 0) {
       currentPenjaga = akList[0];
     } else {
-      currentPenjaga = { nama: 'Petugas Kandang', wa: '', kandang_id: 'k01' };
+      currentPenjaga = { nama: 'Petugas Kandang', user: 'petugas', wa: '', kandang_id: 'k01' };
     }
-    const inputWA = document.getElementById('loginOperatorWA');
-    if (inputWA && currentPenjaga.wa) inputWA.value = currentPenjaga.wa;
+    const inputUserAK = document.getElementById('loginOperatorWA');
+    if (inputUserAK && currentPenjaga.user) inputUserAK.value = currentPenjaga.user;
 
     // Muat Flok Aktif (Bersih)
     await reloadAppData();
@@ -708,39 +709,41 @@ function promptManualActivation() {
 
 async function submitLogin(role) {
   if (role === 'kandang') {
-    const waInput = document.getElementById('loginOperatorWA')?.value.trim();
+    const userInput = document.getElementById('loginOperatorWA')?.value.trim();
     const pin = document.getElementById('loginPinKandang')?.value.trim();
     const kandangSelect = document.getElementById('loginKandangSelect')?.value || 'k01';
 
-    if (!waInput || !pin) {
-      alert('Harap masukkan Nomor WhatsApp atau Nama Petugas dan PIN Anak Kandang!');
+    if (!userInput || !pin) {
+      alert('Harap masukkan User ID dan PIN Anak Kandang!');
       return;
     }
 
     const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
     if (!Array.isArray(list) || list.length === 0) {
-      alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Anak Kandang yang terdaftar di sistem.\n\nAkun Anak Kandang HANYA DAPAT DIBUAT OLEH OWNER di menu Akun (maksimal 3 akun). Silakan hubungi Owner kandang Anda.');
+      alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Anak Kandang yang terdaftar di perangkat ini.\n\nAkun Anak Kandang HANYA DAPAT DIBUAT OLEH OWNER di menu Akun (maksimal 3 akun). Silakan minta Owner untuk mendaftarkan User ID Anda.');
       return;
     }
 
-    const cleanInput = waInput.toLowerCase();
-    const cleanDigits = waInput.replace(/\D/g, '');
+    const cleanInput = userInput.toLowerCase();
+    const cleanDigits = userInput.replace(/\D/g, '');
 
     const matched = list.find(a => {
-      // 1. User ID / Nama Petugas (Case-Insensitive)
-      const userMatch = (a.user && a.user.trim().toLowerCase() === cleanInput) ||
-                        (a.nama && a.nama.replace(/\s+/g, '').toLowerCase() === cleanInput) ||
+      // 1. User ID (Case-Insensitive) - Prioritas Utama
+      const userMatch = a.user && a.user.trim().toLowerCase() === cleanInput;
+
+      // 2. Nama Petugas tanpa spasi (misal: "Asep Sunandar" cocok dengan "asepsunandar" atau "asep")
+      const namaMatch = (a.nama && a.nama.replace(/\s+/g, '').toLowerCase() === cleanInput) ||
                         (a.nama && a.nama.trim().toLowerCase() === cleanInput);
 
-      // 2. Nomor WhatsApp
+      // 3. Fallback jika ada yang masih login menggunakan nomor WhatsApp
       const cleanDB = (a.wa || '').replace(/\D/g, '');
       const waMatch = (cleanDigits.length >= 8 && cleanDB.length >= 8 && (
         cleanDB === cleanDigits ||
         cleanDB.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
         cleanDB.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
-      )) || (a.wa && a.wa.trim() === waInput);
+      )) || (a.wa && a.wa.trim() === userInput);
 
-      return (userMatch || waMatch) && a.pin === pin && a.aktif !== false;
+      return (userMatch || namaMatch || waMatch) && a.pin === pin && a.aktif !== false;
     });
 
     if (matched) {
@@ -782,7 +785,7 @@ async function submitLogin(role) {
       navigateTo('beranda');
       showToast(`Login Berhasil! Selamat bertugas, ${matched.nama}.`);
     } else {
-      alert(`⛔ Login Anak Kandang Gagal!\n\nNomor WhatsApp atau Nama Petugas (${waInput}) atau PIN (${pin}) tidak cocok.\n\nAkun anak kandang HANYA DAPAT DIBUAT OLEH OWNER (maksimal 3 akun). Pastikan Owner Anda telah mendaftarkan akun Anda.`);
+      alert(`⛔ Login Anak Kandang Gagal!\n\nUser ID "${userInput}" atau PIN "${pin}" tidak cocok.\n\nAkun anak kandang HANYA DAPAT DIBUAT OLEH OWNER (maksimal 3 akun). Pastikan Owner Anda telah mendaftarkan User ID Anda.`);
     }
   } else {
     const userInput = document.getElementById('loginOwnerUser')?.value.trim();
@@ -1141,6 +1144,7 @@ async function renderBerandaAnakKandangList() {
   list.forEach((ak) => {
     const initial = ak.nama.substring(0, 2).toUpperCase();
     const kandangLabel = ak.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01';
+    const displayUser = ak.user || ak.nama.replace(/\s+/g, '').toLowerCase();
     html += `
       <div class="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-200/80">
         <div class="flex items-center gap-2.5">
@@ -1150,10 +1154,10 @@ async function renderBerandaAnakKandangList() {
           <div>
             <div class="flex items-center gap-1.5">
               <strong class="text-slate-900 font-bold text-xs">${escapeHtml(ak.nama)}</strong>
-              ${ak.user ? `<span class="text-[10px] text-slate-500 font-medium">(@${escapeHtml(ak.user)})</span>` : ''}
+              <span class="text-[9px] bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded font-mono font-bold">ID: ${escapeHtml(displayUser)}</span>
               <span class="text-[9px] bg-white border border-slate-200 px-1.5 py-0.5 rounded font-mono text-slate-700 font-bold">PIN: ${escapeHtml(ak.pin)}</span>
             </div>
-            <p class="text-[10px] text-slate-500">WA: <span class="font-mono">${escapeHtml(ak.wa)}</span> • ${kandangLabel}</p>
+            <p class="text-[10px] text-slate-500">User ID Login: <span class="font-bold text-slate-700 font-mono">${escapeHtml(displayUser)}</span> • ${kandangLabel}${ak.wa && ak.wa !== '-' ? ' • WA: ' + escapeHtml(ak.wa) : ''}</p>
           </div>
         </div>
         <button type="button" onclick="deleteAnakKandang('${ak.id}')" class="text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1 rounded-lg text-xs font-bold transition-colors border border-rose-200/60" title="Hapus akun anak kandang">
@@ -1219,6 +1223,7 @@ async function renderManajemenAnakKandang() {
   let html = '';
   list.forEach((ak) => {
     const initial = ak.nama.substring(0, 2).toUpperCase();
+    const displayUser = ak.user || ak.nama.replace(/\s+/g, '').toLowerCase();
     html += `
       <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
@@ -1228,10 +1233,10 @@ async function renderManajemenAnakKandang() {
           <div>
             <div class="flex items-center gap-1.5">
               <strong class="text-slate-900">${escapeHtml(ak.nama)}</strong>
-              ${ak.user ? `<span class="text-[10px] text-slate-500 font-medium">(@${escapeHtml(ak.user)})</span>` : ''}
+              <span class="text-[9px] bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded font-mono font-bold">ID: ${escapeHtml(displayUser)}</span>
               <span class="text-[9px] bg-white border border-slate-200 px-1.5 py-0.5 rounded font-mono text-slate-700 font-bold">PIN: ${escapeHtml(ak.pin)}</span>
             </div>
-            <p class="text-[10px] text-slate-500">WA: ${escapeHtml(ak.wa)} • Tugas: ${ak.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01'}</p>
+            <p class="text-[10px] text-slate-500">User ID Login: <span class="font-bold text-slate-700 font-mono">${escapeHtml(displayUser)}</span> • Tugas: ${ak.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01'}${ak.wa && ak.wa !== '-' ? ' • WA: ' + escapeHtml(ak.wa) : ''}</p>
           </div>
         </div>
         <button type="button" onclick="deleteAnakKandang('${ak.id}')" class="text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1 rounded-lg text-xs font-bold transition-colors border border-rose-200/60" title="Hapus akun anak kandang">
@@ -1284,13 +1289,13 @@ async function submitTambahAnakKandang() {
   }
 
   const nama = document.getElementById('inputTambahNamaAK')?.value.trim();
-  const userInput = (document.getElementById('inputTambahUserAK')?.value || '').trim();
+  let userInput = (document.getElementById('inputTambahUserAK')?.value || '').trim();
   const wa = document.getElementById('inputTambahWAAK')?.value.trim();
   const kandangId = document.getElementById('inputTambahKandangAK')?.value || (activeKandangId || 'k01');
   const pin = document.getElementById('inputTambahPinAK')?.value.trim();
 
-  if (!nama || !wa || !pin) {
-    alert('Harap isi Nama Petugas, No. WhatsApp, dan PIN 4-digit!');
+  if (!nama || !pin) {
+    alert('Harap isi Nama Petugas dan PIN Akses 4-digit!');
     return;
   }
 
@@ -1299,22 +1304,37 @@ async function submitTambahAnakKandang() {
     return;
   }
 
-  // Validasi duplikasi nomor WA
-  const cleanNewWA = wa.replace(/\D/g, '');
-  const isDuplicate = allAK.some(a => (a.wa || '').replace(/\D/g, '') === cleanNewWA);
-  if (isDuplicate) {
-    alert(`Nomor WhatsApp ${wa} sudah terdaftar untuk petugas lain! Gunakan nomor berbeda.`);
+  // Jika User ID tidak diisi, otomatis buat dari nama tanpa spasi
+  if (!userInput) {
+    userInput = nama.replace(/\s+/g, '').toLowerCase();
+  }
+  const cleanUser = userInput.toLowerCase();
+
+  // Validasi duplikasi User ID
+  const isDuplicateUser = allAK.some(a => (a.user || '').toLowerCase() === cleanUser);
+  if (isDuplicateUser) {
+    alert(`User ID "${cleanUser}" sudah terdaftar untuk petugas lain! Gunakan User ID yang berbeda.`);
     return;
   }
 
-  const cleanUser = userInput ? userInput.toLowerCase() : nama.replace(/\s+/g, '').toLowerCase();
+  // Validasi duplikasi nomor WA (jika diisi)
+  if (wa) {
+    const cleanNewWA = wa.replace(/\D/g, '');
+    if (cleanNewWA.length >= 8) {
+      const isDuplicateWA = allAK.some(a => (a.wa || '').replace(/\D/g, '') === cleanNewWA);
+      if (isDuplicateWA) {
+        alert(`Nomor WhatsApp ${wa} sudah terdaftar untuk petugas lain! Gunakan nomor berbeda.`);
+        return;
+      }
+    }
+  }
 
   const newAK = {
     id: `ak_${Date.now()}`,
     owner_id: getActiveOwnerId(), // Tautkan ke owner pembuat akun
     nama: nama,
     user: cleanUser,
-    wa: wa,
+    wa: wa || '-',
     kandang_id: kandangId,
     pin: pin,
     aktif: true,
@@ -1329,7 +1349,7 @@ async function submitTambahAnakKandang() {
   await renderBerandaAnakKandangList();
   renderLoginQuickAccess();
   const updatedMyAK = await getOwnerAnakKandangList();
-  showToast(`Akun Petugas "${nama}" Berhasil Dibuat (Slot ${updatedMyAK.length}/${tierInfo.maxAnakKandang >= 50 ? '∞' : tierInfo.maxAnakKandang})!`);
+  showToast(`Akun Petugas "${nama}" (User ID: ${cleanUser}) Berhasil Dibuat (Slot ${updatedMyAK.length}/${tierInfo.maxAnakKandang >= 50 ? '∞' : tierInfo.maxAnakKandang})!`);
 }
 
 async function deleteAnakKandang(id) {
