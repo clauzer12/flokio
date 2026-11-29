@@ -7,7 +7,9 @@ const ASSETS_TO_CACHE = [
   './manifest.json',
   './css/style.css',
   './js/app.js',
+  './js/app.js?v=17',
   './js/db.js',
+  './js/db.js?v=17',
   './assets/icons/flokio_mascot.jpg'
 ];
 
