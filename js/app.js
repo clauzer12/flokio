@@ -68,6 +68,86 @@ function getActiveOwnerTier() {
   return OWNER_TIERS[tierKey] || OWNER_TIERS.standar;
 }
 
+// ================= ISOLASI DATA MULTI-TENANT (PER AKUN OWNER) =================
+function getActiveOwnerId() {
+  if (currentRole === 'kandang' && currentPenjaga && currentPenjaga.owner_id) {
+    return currentPenjaga.owner_id;
+  }
+  if (currentOwner && (currentOwner.id || currentOwner.user)) {
+    return currentOwner.id || currentOwner.user;
+  }
+  return null;
+}
+
+async function getOwnerKandangs() {
+  const oid = getActiveOwnerId();
+  const allK = (await FlokioDB.getAllKandang()) || [];
+  if (!oid) return allK;
+
+  // 1. Ambil kandang yang terdaftar untuk owner aktif ini
+  let myK = allK.filter(k => k.owner_id === oid);
+
+  // 2. Jika belum ada kandang dengan owner_id spesifik, cek apakah ini owner pertama/legacy
+  if (myK.length === 0) {
+    const owners = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+    const firstOwner = owners.length > 0 ? (owners[0].id || owners[0].user) : null;
+    if (firstOwner && firstOwner === oid) {
+      myK = allK.filter(k => !k.owner_id || k.owner_id === oid);
+      for (const k of myK) {
+        if (!k.owner_id) {
+          k.owner_id = oid;
+          await FlokioDB.saveKandang(k);
+        }
+      }
+    }
+  }
+
+  // 3. Jika Owner baru belum punya kandang sama sekali, buatkan otomatis Kandang 01 bersih khusus owner ini
+  if (myK.length === 0 && currentRole === 'owner') {
+    const cleanK = {
+      id: `k_${oid}_01`,
+      nama: 'Kandang 01',
+      tipe: 'Closed House',
+      kapasitas: 5000,
+      status: 'kosong',
+      owner_id: oid,
+      operator_default: '-',
+      operator_wa: ''
+    };
+    await FlokioDB.saveKandang(cleanK);
+    myK = [cleanK];
+  }
+
+  return myK;
+}
+
+async function getOwnerAnakKandangList() {
+  const oid = getActiveOwnerId();
+  const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  if (!Array.isArray(allAK)) return [];
+  if (!oid) return allAK;
+
+  let myAK = allAK.filter(a => a.owner_id === oid);
+  // Fallback untuk akun anak kandang legacy jika ini owner pertama
+  if (myAK.length === 0) {
+    const owners = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+    const firstOwner = owners.length > 0 ? (owners[0].id || owners[0].user) : null;
+    if (firstOwner && firstOwner === oid) {
+      myAK = allAK.filter(a => !a.owner_id || a.owner_id === oid);
+      let changed = false;
+      for (const a of myAK) {
+        if (!a.owner_id) {
+          a.owner_id = oid;
+          changed = true;
+        }
+      }
+      if (changed) await FlokioDB.saveSetting('anak_kandang_list', allAK);
+    }
+  }
+
+  return myAK;
+}
+
 // ================= SESI PENGGUNA (PERSISTENCE ANTI-LOGOUT REFRESH) =================
 const SESSION_KEY = 'flokio_user_session';
 const DEVICE_MODE_KEY = 'flokio_device_mode';
@@ -306,14 +386,18 @@ async function reloadAppData() {
   // 1. Bersihkan flok dummy legacy jika ada
   await FlokioDB.cleanLegacyDummyFlok();
 
-  // 2. Sinkronkan dropdown kandang
-  await renderKandangDropdowns();
+  // 2. Dapatkan daftar kandang milik owner aktif
+  const myKandangs = await getOwnerKandangs();
 
-  if (!activeKandangId) {
-    const allK = await FlokioDB.getAllKandang();
-    if (allK && allK.length > 0) activeKandangId = allK[0].id;
+  // Pastikan activeKandangId adalah salah satu kandang milik owner aktif
+  if (!activeKandangId || !myKandangs.some(k => k.id === activeKandangId)) {
+    activeKandangId = myKandangs.length > 0 ? myKandangs[0].id : null;
   }
 
+  // 3. Sinkronkan dropdown kandang
+  await renderKandangDropdowns();
+
+  // 4. Muat flok aktif untuk kandang milik owner ini
   if (activeKandangId) {
     activeFlok = await FlokioDB.getActiveFlokByKandang(activeKandangId);
   } else {
@@ -338,7 +422,7 @@ async function reloadAppData() {
     }
     dailyLogs = await FlokioDB.getDailyLogsByFlok(activeFlok.id);
   } else {
-    // 100% Bersih: Belum ada flok yang berjalan sampai Owner melakukan Chick-in
+    // 100% Bersih: Belum ada flok yang berjalan untuk kandang owner ini
     activeFlok = null;
     dailyLogs = [];
   }
@@ -606,11 +690,40 @@ async function submitLogin(role) {
 
     if (matched) {
       currentPenjaga = matched;
+
+      // Temukan dan tautkan akun Owner pengelola anak kandang ini
+      const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+      let ownerOfAK = null;
+      if (matched.owner_id) {
+        ownerOfAK = ownersList.find(o => (o.id && o.id === matched.owner_id) || (o.user && o.user === matched.owner_id));
+      }
+      if (!ownerOfAK && ownersList.length > 0) {
+        ownerOfAK = ownersList[0];
+        matched.owner_id = ownerOfAK.id || ownerOfAK.user;
+        const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+        const akInList = allAK.find(a => a.id === matched.id || (a.wa && a.wa === matched.wa));
+        if (akInList) {
+          akInList.owner_id = matched.owner_id;
+          await FlokioDB.saveSetting('anak_kandang_list', allAK);
+        }
+      }
+      if (ownerOfAK) {
+        currentOwner = ownerOfAK;
+        await FlokioDB.saveSetting('owner_account', ownerOfAK);
+      }
+
       currentPenjaga.kandang_id = kandangSelect;
       await FlokioDB.saveSetting('current_penjaga', currentPenjaga);
 
       saveSession('kandang', 'beranda');
       setRole('kandang');
+
+      // Muat data kandang & flok khusus milik owner dari anak kandang ini
+      activeKandangId = kandangSelect;
+      activeFlok = null;
+      dailyLogs = [];
+      await reloadAppData();
+
       navigateTo('beranda');
       showToast(`Login Berhasil! Selamat bertugas, ${matched.nama}.`);
     } else {
@@ -677,6 +790,13 @@ async function submitLogin(role) {
     await FlokioDB.saveSetting('owner_account', matchedOwner);
     saveSession('owner', 'beranda');
     setRole('owner');
+
+    // Reset status aktif agar tidak membawa data flok/kandang milik owner lain
+    activeKandangId = null;
+    activeFlok = null;
+    dailyLogs = [];
+    await reloadAppData();
+
     navigateTo('beranda');
     showToast(`Login Berhasil! Selamat datang, ${matchedOwner.nama} (Owner ${matchedOwner.farm || ''}).`);
   }
@@ -937,13 +1057,17 @@ async function renderBerandaAnakKandangList() {
   const badge = document.getElementById('berandaBadgeSlotAK');
   if (!container) return;
 
-  const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  const list = (await getOwnerAnakKandangList()) || [];
   const count = list.length;
-  const max = 3;
+  const tierInfo = getActiveOwnerTier();
+  const max = tierInfo.maxAnakKandang;
+  const isUnlimited = max >= 50;
 
   if (badge) {
-    badge.innerText = `${count} / ${max} Akun ${count >= max ? '(Penuh)' : 'Terpakai'}`;
-    badge.className = count >= max 
+    badge.innerText = isUnlimited
+      ? `${count} Akun (Unlimited)`
+      : `${count} / ${max} Akun ${count >= max ? '(Penuh)' : 'Terpakai'}`;
+    badge.className = (!isUnlimited && count >= max)
       ? 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200'
       : 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200';
   }
@@ -952,7 +1076,7 @@ async function renderBerandaAnakKandangList() {
     container.innerHTML = `
       <div class="p-3 text-center text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-xl space-y-1">
         <p class="font-bold text-slate-700">Belum ada akun anak kandang yang dibuat.</p>
-        <p class="text-[11px] text-slate-400">Klik tombol <strong>"➕ Buat Akun Anak Kandang"</strong> di atas untuk mendaftarkan akun petugas (maksimal 3 akun).</p>
+        <p class="text-[11px] text-slate-400">Klik tombol <strong>"➕ Buat Akun Anak Kandang"</strong> di atas untuk mendaftarkan akun petugas (${isUnlimited ? 'Unlimited' : 'maksimal ' + max + ' akun'}).</p>
       </div>
     `;
     return;
@@ -993,7 +1117,7 @@ async function renderManajemenAnakKandang() {
   const btnTambah = document.getElementById('btnBukaModalTambahAK');
   if (!listContainer) return;
 
-  const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  const list = (await getOwnerAnakKandangList()) || [];
   const count = list.length;
   const tierInfo = getActiveOwnerTier();
   const max = tierInfo.maxAnakKandang;
@@ -1065,7 +1189,7 @@ async function renderManajemenAnakKandang() {
 }
 
 async function openModalTambahAnakKandang() {
-  const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  const list = (await getOwnerAnakKandangList()) || [];
   const tierInfo = getActiveOwnerTier();
   if (tierInfo.maxAnakKandang < 50 && list.length >= tierInfo.maxAnakKandang) {
     openModalTierUpgrade('anak_kandang', list.length, tierInfo);
@@ -1095,18 +1219,19 @@ function closeModalTambahAnakKandang() {
 }
 
 async function submitTambahAnakKandang() {
-  const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  const myAK = (await getOwnerAnakKandangList()) || [];
   const tierInfo = getActiveOwnerTier();
-  if (tierInfo.maxAnakKandang < 50 && list.length >= tierInfo.maxAnakKandang) {
+  if (tierInfo.maxAnakKandang < 50 && myAK.length >= tierInfo.maxAnakKandang) {
     closeModalTambahAnakKandang();
-    openModalTierUpgrade('anak_kandang', list.length, tierInfo);
+    openModalTierUpgrade('anak_kandang', myAK.length, tierInfo);
     return;
   }
 
   const nama = document.getElementById('inputTambahNamaAK')?.value.trim();
   const userInput = (document.getElementById('inputTambahUserAK')?.value || '').trim();
   const wa = document.getElementById('inputTambahWAAK')?.value.trim();
-  const kandangId = document.getElementById('inputTambahKandangAK')?.value || 'k01';
+  const kandangId = document.getElementById('inputTambahKandangAK')?.value || (activeKandangId || 'k01');
   const pin = document.getElementById('inputTambahPinAK')?.value.trim();
 
   if (!nama || !wa || !pin) {
@@ -1121,7 +1246,7 @@ async function submitTambahAnakKandang() {
 
   // Validasi duplikasi nomor WA
   const cleanNewWA = wa.replace(/\D/g, '');
-  const isDuplicate = list.some(a => (a.wa || '').replace(/\D/g, '') === cleanNewWA);
+  const isDuplicate = allAK.some(a => (a.wa || '').replace(/\D/g, '') === cleanNewWA);
   if (isDuplicate) {
     alert(`Nomor WhatsApp ${wa} sudah terdaftar untuk petugas lain! Gunakan nomor berbeda.`);
     return;
@@ -1131,6 +1256,7 @@ async function submitTambahAnakKandang() {
 
   const newAK = {
     id: `ak_${Date.now()}`,
+    owner_id: getActiveOwnerId(), // Tautkan ke owner pembuat akun
     nama: nama,
     user: cleanUser,
     wa: wa,
@@ -1140,14 +1266,15 @@ async function submitTambahAnakKandang() {
     dibuat_pada: new Date().toISOString()
   };
 
-  list.push(newAK);
-  await FlokioDB.saveSetting('anak_kandang_list', list);
+  allAK.push(newAK);
+  await FlokioDB.saveSetting('anak_kandang_list', allAK);
 
   closeModalTambahAnakKandang();
   await renderManajemenAnakKandang();
   await renderBerandaAnakKandangList();
   renderLoginQuickAccess();
-  showToast(`Akun Petugas "${nama}" Berhasil Dibuat (Slot ${list.length}/3)!`);
+  const updatedMyAK = await getOwnerAnakKandangList();
+  showToast(`Akun Petugas "${nama}" Berhasil Dibuat (Slot ${updatedMyAK.length}/${tierInfo.maxAnakKandang >= 50 ? '∞' : tierInfo.maxAnakKandang})!`);
 }
 
 async function deleteAnakKandang(id) {
@@ -1176,6 +1303,17 @@ function selectLoginAccount() {}
 
 async function handleLogout() {
   clearSession();
+
+  // Reset data kerja dan sesi dari memori aktif agar tidak bocor ke akun berikutnya
+  activeFlok = null;
+  dailyLogs = [];
+  activeKandangId = null;
+  currentOwner = null;
+  currentPenjaga = null;
+  try {
+    await FlokioDB.saveSetting('current_penjaga', null);
+    await FlokioDB.saveSetting('owner_account', null);
+  } catch (_) {}
 
   // 1. Tutup semua modal & backdrop yang mungkin masih aktif
   document.querySelectorAll('.fixed[id^="modal"]').forEach(m => m.classList.add('hidden'));
@@ -2695,8 +2833,9 @@ async function saveEditedStandar() {
 async function openModalChickin() {
   let nextNum = 1;
   try {
+    const oid = getActiveOwnerId();
     const allFloks = (await FlokioDB.getAllFloks()) || [];
-    const validFloks = allFloks.filter(f => f && f.nomor_flok && f.id !== 'flok_k01_4');
+    const validFloks = allFloks.filter(f => f && f.nomor_flok && f.id !== 'flok_k01_4' && (!f.owner_id || f.owner_id === oid));
     if (validFloks.length > 0) {
       nextNum = Math.max(...validFloks.map(f => Number(f.nomor_flok) || 0)) + 1;
     } else if (activeFlok && activeFlok.nomor_flok) {
@@ -2744,6 +2883,7 @@ async function submitChickin() {
   const newFlok = {
     id: newFlokId,
     kandang_id: activeKandangId,
+    owner_id: getActiveOwnerId(), // Tautkan ke owner pembuat flok
     nomor_flok: flokNum,
     tanggal_chickin: tglDoc,
     strain: strain,
@@ -3075,7 +3215,7 @@ async function onSelectKandang(kandangId) {
 }
 
 async function openModalTambahKandang() {
-  const allK = (await FlokioDB.getAllKandang()) || [];
+  const allK = (await getOwnerKandangs()) || [];
   const tierInfo = getActiveOwnerTier();
   if (tierInfo.maxKandang < 50 && allK.length >= tierInfo.maxKandang) {
     openModalTierUpgrade('kandang', allK.length, tierInfo);
@@ -3091,7 +3231,8 @@ function closeModalTambahKandang() {
 }
 
 async function submitTambahKandang() {
-  const allK = (await FlokioDB.getAllKandang()) || [];
+  const oid = getActiveOwnerId();
+  const allK = (await getOwnerKandangs()) || [];
   const tierInfo = getActiveOwnerTier();
   if (tierInfo.maxKandang < 50 && allK.length >= tierInfo.maxKandang) {
     closeModalTambahKandang();
@@ -3103,10 +3244,11 @@ async function submitTambahKandang() {
   const kapInput = document.getElementById('inputNewKandangKap');
   const name = (nameInput?.value || '').trim() || 'Kandang 01';
   const kap = parseInt(kapInput?.value) || 5000;
-  const newId = 'k_' + Date.now();
+  const newId = 'k_' + (oid || 'own') + '_' + Date.now();
 
   await FlokioDB.saveKandang({
     id: newId,
+    owner_id: oid, // Tautkan ke owner aktif
     nama: name,
     tipe: 'Closed House',
     kapasitas: kap,
@@ -3133,10 +3275,11 @@ async function hapusKandang(id) {
   if (!confirm(`Apakah Anda yakin ingin menghapus "${name}"?\nData gedung ini akan dihapus dari sistem.`)) return;
 
   await FlokioDB.deleteKandang(id);
-  const all = await FlokioDB.getAllKandang();
+  const myKandangs = await getOwnerKandangs();
   if (activeKandangId === id) {
-    activeKandangId = all.length > 0 ? all[0].id : null;
+    activeKandangId = myKandangs.length > 0 ? myKandangs[0].id : null;
   }
+  await reloadAppData();
   await renderKandangScreen();
   await renderKandangDropdowns();
   renderAllViews();
@@ -3149,7 +3292,7 @@ async function renderKandangScreen() {
   const badgeSlotK = document.getElementById('badgeSlotKandang');
   if (!container) return;
 
-  const list = (await FlokioDB.getAllKandang()) || [];
+  const list = (await getOwnerKandangs()) || [];
   const tierInfo = getActiveOwnerTier();
   const maxK = tierInfo.maxKandang;
   const isUnlimited = maxK >= 50;
@@ -3243,7 +3386,11 @@ async function renderKandangScreen() {
 }
 
 async function renderKandangDropdowns() {
-  const kandangs = (await FlokioDB.getAllKandang()) || [];
+  const isLoginPage = currentScreen === 'login';
+  const myKandangs = await getOwnerKandangs();
+  const allK = (await FlokioDB.getAllKandang()) || [];
+  const kandangs = isLoginPage ? (allK.length > 0 ? allK : myKandangs) : myKandangs;
+
   const sTablet = document.getElementById('selectKandangTablet');
   const sLogin = document.getElementById('loginKandangSelect');
   const sModalAK = document.getElementById('inputTambahKandangAK');
@@ -3275,7 +3422,10 @@ async function renderKandangDropdowns() {
   }
 
   if (sModalAK) {
-    sModalAK.innerHTML = optsHtml;
+    const myOptsHtml = myKandangs.length === 0
+      ? '<option value="">(Belum Ada Kandang Terdaftar)</option>'
+      : myKandangs.map(k => `<option value="${escapeHtml(k.id)}">🏢 ${escapeHtml(k.nama)} (${escapeHtml(k.tipe || 'Closed House')})</option>`).join('');
+    sModalAK.innerHTML = myOptsHtml;
   }
 }
 

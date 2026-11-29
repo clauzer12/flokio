@@ -257,6 +257,12 @@ window.FlokioDB = {
     const db = await openDB();
     return getAllRecords(db, 'kandang');
   },
+  getKandangsByOwner: async (ownerId) => {
+    const db = await openDB();
+    const all = await getAllRecords(db, 'kandang');
+    if (!ownerId) return all;
+    return all.filter(k => k.owner_id === ownerId);
+  },
   deleteKandang: async (id) => {
     const db = await openDB();
     return deleteRecord(db, 'kandang', id);
