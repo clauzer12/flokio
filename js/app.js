@@ -1895,12 +1895,16 @@ async function renderAkunView() {
     if (btnEditOwner) btnEditOwner.classList.remove('hidden');
     const btnGantiPin = document.getElementById('btnOwnerGantiPin');
     if (btnGantiPin) btnGantiPin.classList.remove('hidden');
+    const cardSync = document.getElementById('cardSinkronisasiCadangan');
+    if (cardSync) cardSync.classList.remove('hidden');
     await renderManajemenAnakKandang();
   } else {
     const tierBadgeEl = document.getElementById('akunTierBadge');
     if (tierBadgeEl) tierBadgeEl.classList.add('hidden');
     const btnGantiPin = document.getElementById('btnOwnerGantiPin');
     if (btnGantiPin) btnGantiPin.classList.add('hidden');
+    const cardSync = document.getElementById('cardSinkronisasiCadangan');
+    if (cardSync) cardSync.classList.add('hidden');
     if (avatar) avatar.innerText = currentPenjaga.nama.substring(0, 2).toUpperCase();
     if (nama) nama.innerText = currentPenjaga.nama;
     const kandangLabel = currentPenjaga.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01';
@@ -3049,6 +3053,10 @@ async function submitChickin() {
 
 // ================= RESET DATA SIKLUS FLOK (BERSIH DARI AWAL) =================
 async function resetSiklusFlokKeAwal() {
+  if (currentRole !== 'owner') {
+    alert('⛔ Akses Ditolak: Hanya akun Owner yang dapat mereset data siklus flok.');
+    return;
+  }
   const confirmed = confirm(
     '⚠️ PERINGATAN RESET SIKLUS FLOK!\n\n' +
     'Anda akan menghapus seluruh data siklus flok dan catatan harian di kandang ini.\n' +

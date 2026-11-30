@@ -939,23 +939,23 @@
           </div>
         </div>
 
-        <!-- CARD SINKRONISASI MULTI-PERANGKAT & CADANGAN OFFLINE -->
-        <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
+        <!-- CARD SINKRONISASI & CADANGAN DATA (EKSKLUSIF OWNER) -->
+        <div id="cardSinkronisasiCadangan" class="hidden bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
           <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
             <div>
-              <h4 class="text-xs font-bold text-slate-900">Sinkronisasi & Cadangan Data</h4>
-              <p class="text-[10px] text-slate-500">Pindahkan data antar HP, Laptop & Tablet dengan mudah</p>
+              <h4 class="text-xs font-bold text-slate-900">Cadangan & Reset Data</h4>
+              <p class="text-[10px] text-slate-500">Sinkronisasi Cloud Supabase berjalan otomatis di semua perangkat</p>
             </div>
             <span class="text-[10px] bg-emerald-50 text-emerald-800 font-bold px-2 py-0.5 rounded-full border border-emerald-200">
-              Gratis & Aman
+              ☁️ Cloud Aktif
             </span>
           </div>
 
           <div class="space-y-2 text-xs">
-            <!-- Opsi 1: Ekspor & Impor Cadangan Offline (100% Instan) -->
+            <!-- Opsi 1: Ekspor & Impor Cadangan Offline -->
             <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-              <span class="font-bold text-slate-800 block text-xs">1. Pindahkan Data Via Cadangan (Offline / WA)</span>
-              <p class="text-[11px] text-slate-500">Unduh data dari HP lalu kirim ke Laptop, atau salin kode cadangan.</p>
+              <span class="font-bold text-slate-800 block text-xs">1. Cadangan Data Lokal (Backup JSON)</span>
+              <p class="text-[11px] text-slate-500">Unduh arsip data ke perangkat Anda atau pulihkan dari file cadangan.</p>
               <div class="flex gap-2">
                 <button type="button" onclick="exportDataBackup()" class="flex-1 py-2 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-bold text-slate-800 text-xs flex items-center justify-center gap-1.5 shadow-2xs">
                   <span>📥</span> Ekspor Cadangan (JSON)
@@ -972,28 +972,10 @@
                 <span class="font-bold text-rose-950 block text-xs">2. Reset Data Siklus Flok (Mulai dari Nol)</span>
                 <span class="text-[9px] bg-rose-100 text-rose-800 font-bold px-1.5 py-0.5 rounded">Owner Only</span>
               </div>
-              <p class="text-[11px] text-slate-500 leading-tight">Bersihkan semua catatan harian dan siklus flok agar kandang kosong bersih untuk memulai Chick-in Flok #1 baru.</p>
+              <p class="text-[11px] text-slate-500 leading-tight">Bersihkan semua catatan harian dan siklus flok milik akun Anda agar kandang kosong bersih untuk memulai Chick-in Flok #1 baru.</p>
               <button type="button" onclick="resetSiklusFlokKeAwal()" class="w-full py-2 bg-white hover:bg-rose-50 text-rose-700 hover:text-rose-900 border border-rose-200 rounded-lg font-bold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-2xs">
                 <span>🧹</span> <span>Bersihkan Semua Data Flok (Mulai dari Awal)</span>
               </button>
-            </div>
-
-            <!-- Opsi 3: Cloud Sync Realtime Otomatis (Firebase Free Tier) -->
-            <div class="p-3 rounded-xl bg-sky-50 border border-sky-200 space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="font-bold text-sky-950 block text-xs">3. Sinkronisasi Cloud Realtime (Otomatis)</span>
-                <label class="relative inline-flex items-center cursor-pointer">
-                  <input type="checkbox" id="chkCloudSync" onchange="toggleCloudSync(this.checked)" class="sr-only peer">
-                  <div class="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                </label>
-              </div>
-              <p class="text-[11px] text-sky-800">Hubungkan HP Anak Kandang dan Laptop Owner ke Kode Peternakan yang sama agar data langsung tersinkron detik itu juga.</p>
-              <div class="flex gap-2 items-center pt-1">
-                <input type="text" id="inputFarmRoomCode" value="kandang-01-flokio" placeholder="Kode Peternakan (misal: flokio-rahmat-1)" class="flex-1 h-8 bg-white border border-sky-300 rounded-lg px-2 text-xs font-mono font-bold text-slate-800 focus:outline-none">
-                <button type="button" onclick="applyCloudRoomCode()" class="h-8 px-3 bg-sky-700 hover:bg-sky-800 text-white rounded-lg font-bold text-xs">
-                  Terapkan
-                </button>
-              </div>
             </div>
           </div>
         </div>
@@ -1747,8 +1729,8 @@
     Aksi Berhasil
   </div>
 
-  <!-- Application Scripts (Bust Cache v29 - Owner Ganti PIN, Edit Kandang, Clean Panen IP) -->
-  <script src="./js/db.js?v=29"></script>
-  <script src="./js/app.js?v=29"></script>
+  <!-- Application Scripts (Bust Cache v30 - Hide Backup/Reset Card from Operator & Remove Legacy Cloud Toggle) -->
+  <script src="./js/db.js?v=30"></script>
+  <script src="./js/app.js?v=30"></script>
 </body>
 </html>
