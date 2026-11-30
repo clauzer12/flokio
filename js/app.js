@@ -10,6 +10,7 @@ let currentDevice = 'phone';     // 'phone' | 'tablet'
 let currentScreen = 'login';     // 'login' | 'beranda' | 'kandang' | 'rekap' | 'akun'
 let activeKandangId = 'k01';
 let activeKandangObj = null;
+let selectedLokasiFilter = 'all'; // 'all' | nama lokasi spesifik (misal: 'Cinere')
 let activeFloor = 1;             // 'all' (Gabungan Total 1 Kandang) | 1..5 (Lantai spesifik)
 let kandangFloorFloks = [];      // Semua flok aktif di kandang yang dipilih (1 per lantai)
 let kandangFloorLogsMap = {};    // Map flok.id -> dailyLogs[] untuk kalkulasi gabungan cepat
@@ -349,6 +350,32 @@ document.addEventListener('DOMContentLoaded', async () => {
     navigateTo('login');
   }
 });
+
+// Helper Lokasi Kandang (Lokasi -> Kandang -> Floor)
+function getKandangLokasi(k) {
+  if (k && k.lokasi && k.lokasi.trim()) return k.lokasi.trim();
+  if (currentOwner && currentOwner.farm && currentOwner.farm.trim()) return currentOwner.farm.trim();
+  return 'Lokasi Utama';
+}
+
+function populateLokasiDatalist(kandangs) {
+  const dl = document.getElementById('ownerLokasiDatalist');
+  if (!dl) return;
+  const set = new Set();
+  if (currentOwner && currentOwner.farm && currentOwner.farm.trim()) {
+    set.add(currentOwner.farm.trim());
+  }
+  (kandangs || []).forEach(k => {
+    const lok = getKandangLokasi(k);
+    if (lok) set.add(lok);
+  });
+  dl.innerHTML = Array.from(set).map(l => `<option value="${escapeHtml(l)}"></option>`).join('');
+}
+
+function selectLokasiFilter(lok) {
+  selectedLokasiFilter = lok || 'all';
+  renderKandangScreen();
+}
 
 // Helper: tentukan lantai apa saja yang boleh diakses user aktif (Opsi C: Semua Lantai atau Lantai Spesifik)
 function getAllowedFloorsForCurrentUser(jumlahLantai) {
@@ -1533,6 +1560,11 @@ async function handleLogout() {
   activeFlok = null;
   dailyLogs = [];
   activeKandangId = null;
+  activeKandangObj = null;
+  kandangFloorFloks = [];
+  kandangFloorLogsMap = {};
+  activeFloor = 1;
+  selectedLokasiFilter = 'all';
   currentOwner = null;
   currentPenjaga = null;
   try {
@@ -1844,13 +1876,15 @@ function renderAllViews() {
   const formInput = document.getElementById('sectionFormInput');
   const cardSaved = document.getElementById('cardCatatanSaved');
   const numFloors = Math.max(1, Number(activeKandangObj?.jumlah_lantai) || 1);
+  const kandangLokasi = activeKandangObj ? getKandangLokasi(activeKandangObj) : '';
   const kandangName = activeKandangObj?.nama || 'Kandang 01';
+  const kandangFullLabel = kandangLokasi ? `📍 ${kandangLokasi} • ${kandangName}` : kandangName;
 
   const rekapKLabel = document.getElementById('rekapKandangLabel');
   if (rekapKLabel) {
     rekapKLabel.innerText = numFloors > 1
-      ? (activeFloor === 'all' ? `${kandangName} (Total ${numFloors} Lantai)` : `${kandangName} • Lantai ${activeFloor}`)
-      : kandangName;
+      ? (activeFloor === 'all' ? `${kandangFullLabel} (Total ${numFloors} Lantai)` : `${kandangFullLabel} • Lantai ${activeFloor}`)
+      : kandangFullLabel;
   }
 
   // MODE GABUNGAN TOTAL 1 KANDANG (SEMUA LANTAI)
@@ -1865,7 +1899,7 @@ function renderAllViews() {
 
     const c = computeCombinedKandangMetrics();
     const elTitle = document.getElementById('totalKandangTitle');
-    if (elTitle) elTitle.innerText = kandangName;
+    if (elTitle) elTitle.innerText = kandangFullLabel;
     const elBadge = document.getElementById('totalKandangFloorsBadge');
     if (elBadge) elBadge.innerText = `Gabungan ${kandangFloorFloks.length} dari ${numFloors} Lantai Aktif`;
     const elSub = document.getElementById('totalKandangSubInfo');
@@ -1979,12 +2013,12 @@ function renderAllViews() {
     return;
   }
 
-  // Update judul kandang + lantai pada kartu aktif
+  // Update judul lokasi + kandang + lantai pada kartu aktif
   const floorSuffix = numFloors > 1 ? ` • Lantai ${Number(activeFlok.lantai) || Number(activeFloor) || 1}` : '';
   const owCardName = document.getElementById('ownerCardKandangName');
-  if (owCardName) owCardName.innerText = `${kandangName}${floorSuffix}`;
+  if (owCardName) owCardName.innerText = `${kandangFullLabel}${floorSuffix}`;
   const wkCardName = document.getElementById('workerCardKandangName');
-  if (wkCardName) wkCardName.innerText = `${kandangName}${floorSuffix}`;
+  if (wkCardName) wkCardName.innerText = `${kandangFullLabel}${floorSuffix}`;
 
   // Jika ada activeFlok
   if (cardEmpty) cardEmpty.classList.add('hidden');
@@ -3660,9 +3694,11 @@ async function submitPanen() {
       }
     }
 
+    const certLok = activeKandangObj ? getKandangLokasi(activeKandangObj) : '';
+    const certPrefix = certLok ? `📍 ${certLok} • ` : '';
     const certLabel = isCombined
-      ? `${activeKandangObj?.nama || 'Kandang 01'} (Gabungan ${kandangFloorFloks.length} Lantai)`
-      : `${activeKandangObj?.nama || 'Kandang 01'}${numFloors > 1 ? ' • Lantai ' + (Number(activeFlok.lantai) || 1) : ''}`;
+      ? `${certPrefix}${activeKandangObj?.nama || 'Kandang 01'} (Gabungan ${kandangFloorFloks.length} Lantai)`
+      : `${certPrefix}${activeKandangObj?.nama || 'Kandang 01'}${numFloors > 1 ? ' • Lantai ' + (Number(activeFlok.lantai) || 1) : ''}`;
     panenTotalObj._certTitle = certLabel;
     panenTotalObj._flokNum = activeFlok?.nomor_flok || 1;
 
@@ -3739,6 +3775,11 @@ async function openModalTambahKandang() {
     openModalTierUpgrade('kandang', allK.length, tierInfo);
     return;
   }
+  populateLokasiDatalist(allK);
+  const lokInput = document.getElementById('inputNewKandangLokasi');
+  if (lokInput) {
+    lokInput.value = selectedLokasiFilter !== 'all' ? selectedLokasiFilter : (currentOwner?.farm || '');
+  }
   const modal = document.getElementById('modalTambahKandang');
   if (modal) modal.classList.remove('hidden');
 }
@@ -3758,9 +3799,11 @@ async function submitTambahKandang() {
     return;
   }
 
+  const lokInput = document.getElementById('inputNewKandangLokasi');
   const nameInput = document.getElementById('inputNewKandangName');
   const kapInput = document.getElementById('inputNewKandangKap');
   const floorsInput = document.getElementById('inputNewKandangFloors');
+  const lokasi = (lokInput?.value || '').trim() || (currentOwner?.farm || 'Lokasi Utama');
   const name = (nameInput?.value || '').trim() || 'Kandang 01';
   const kap = parseInt(kapInput?.value) || 5000;
   const jumlahLantai = Math.min(5, Math.max(1, parseInt(floorsInput?.value) || 1));
@@ -3769,6 +3812,7 @@ async function submitTambahKandang() {
   await FlokioDB.saveKandang({
     id: newId,
     owner_id: oid, // Tautkan ke owner aktif
+    lokasi: lokasi,
     nama: name,
     tipe: 'Closed House',
     kapasitas: kap,
@@ -3801,11 +3845,15 @@ async function openModalEditKandang(id) {
     alert('Data kandang tidak ditemukan atau bukan milik akun Anda.');
     return;
   }
+  const allK = (await getOwnerKandangs()) || [];
+  populateLokasiDatalist(allK);
   const idEl = document.getElementById('editKandangId');
+  const lokEl = document.getElementById('inputEditKandangLokasi');
   const nameEl = document.getElementById('inputEditKandangName');
   const kapEl = document.getElementById('inputEditKandangKap');
   const floorsEl = document.getElementById('inputEditKandangFloors');
   if (idEl) idEl.value = k.id;
+  if (lokEl) lokEl.value = getKandangLokasi(k);
   if (nameEl) nameEl.value = k.nama || '';
   if (kapEl) kapEl.value = k.kapasitas || 5000;
   if (floorsEl) floorsEl.value = String(Number(k.jumlah_lantai) || 1);
@@ -3819,6 +3867,7 @@ function closeModalEditKandang() {
 async function submitEditKandang() {
   if (currentRole !== 'owner') return;
   const id = (document.getElementById('editKandangId')?.value || '').trim();
+  const lokasi = (document.getElementById('inputEditKandangLokasi')?.value || '').trim() || (currentOwner?.farm || 'Lokasi Utama');
   const name = (document.getElementById('inputEditKandangName')?.value || '').trim();
   const kap = parseInt(document.getElementById('inputEditKandangKap')?.value) || 0;
   const jumlahLantai = Math.min(5, Math.max(1, parseInt(document.getElementById('inputEditKandangFloors')?.value) || 1));
@@ -3839,6 +3888,7 @@ async function submitEditKandang() {
     return;
   }
 
+  k.lokasi = lokasi;
   k.nama = name;
   k.kapasitas = kap;
   k.jumlah_lantai = jumlahLantai;
@@ -3849,7 +3899,7 @@ async function submitEditKandang() {
   await renderKandangScreen();
   await renderKandangDropdowns();
   renderAllViews();
-  showToast(`✅ Kandang "${name}" (${jumlahLantai} Lantai • ${kap.toLocaleString('id-ID')} ekor) berhasil diperbarui!`);
+  showToast(`✅ Kandang "${lokasi} • ${name}" (${jumlahLantai} Lantai) berhasil diperbarui!`);
 }
 
 async function hapusKandang(id) {
@@ -3905,9 +3955,47 @@ async function renderKandangScreen() {
     return;
   }
 
+  // Render bar filter Lokasi (Lokasi -> Kandang -> Floor)
+  const lokBar = document.getElementById('kandangLokasiFilterBar');
+  const lokasiCounts = {};
+  list.forEach(k => {
+    const l = getKandangLokasi(k);
+    lokasiCounts[l] = (lokasiCounts[l] || 0) + 1;
+  });
+  const uniqueLokasi = Object.keys(lokasiCounts);
+  if (selectedLokasiFilter !== 'all' && !uniqueLokasi.includes(selectedLokasiFilter)) {
+    selectedLokasiFilter = 'all';
+  }
+  if (lokBar) {
+    if (uniqueLokasi.length > 0) {
+      let lokHtml = `
+        <button type="button" onclick="selectLokasiFilter('all')" class="flex-shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${selectedLokasiFilter === 'all' ? 'bg-[#3B5166] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+          Semua Lokasi (${list.length})
+        </button>
+      `;
+      uniqueLokasi.forEach(l => {
+        const isAct = selectedLokasiFilter === l;
+        lokHtml += `
+          <button type="button" onclick="selectLokasiFilter('${escapeHtml(l).replace(/'/g, "\\'")}')" class="flex-shrink-0 px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 ${isAct ? 'bg-emerald-700 text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+            <span>📍</span> <span>${escapeHtml(l)} (${lokasiCounts[l]})</span>
+          </button>
+        `;
+      });
+      lokBar.innerHTML = lokHtml;
+      lokBar.classList.remove('hidden');
+    } else {
+      lokBar.classList.add('hidden');
+    }
+  }
+
+  const filteredList = selectedLokasiFilter === 'all'
+    ? list
+    : list.filter(k => getKandangLokasi(k) === selectedLokasiFilter);
+
   let html = '';
-  for (const k of list) {
+  for (const k of filteredList) {
     const numFloors = Math.max(1, Number(k.jumlah_lantai) || 1);
+    const kLokasi = getKandangLokasi(k);
     const activeFloks = await FlokioDB.getActiveFloksByKandang(k.id, getActiveOwnerId());
     const isKosong = activeFloks.length === 0;
 
@@ -3930,7 +4018,8 @@ async function renderKandangScreen() {
       <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
         <div class="flex items-start justify-between">
           <div>
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-[10px] bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold px-2 py-0.5 rounded-full">📍 ${escapeHtml(kLokasi)}</span>
               <h4 class="text-sm font-bold text-slate-900">${escapeHtml(k.nama)}</h4>
               <span class="text-[10px] ${isKosong ? 'bg-slate-100 text-slate-600' : 'bg-emerald-100 text-emerald-800'} font-bold px-2 py-0.5 rounded-full">
                 ${flokNumBadge}
@@ -3995,7 +4084,11 @@ async function renderKandangDropdowns() {
   if (kandangs.length === 0) {
     optsHtml = '<option value="">(Belum Ada Kandang Terdaftar)</option>';
   } else {
-    optsHtml = kandangs.map(k => `<option value="${escapeHtml(k.id)}">🏢 ${escapeHtml(k.nama)} (${escapeHtml(k.tipe || 'Closed House')})</option>`).join('');
+    optsHtml = kandangs.map(k => {
+      const lok = getKandangLokasi(k);
+      const flCount = Math.max(1, Number(k.jumlah_lantai) || 1);
+      return `<option value="${escapeHtml(k.id)}">📍 ${escapeHtml(lok)} — ${escapeHtml(k.nama)} (${flCount} Lantai)</option>`;
+    }).join('');
   }
 
   if (sTablet) {
