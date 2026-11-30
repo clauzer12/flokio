@@ -679,7 +679,6 @@ async function submitLogin(role) {
   if (role === 'kandang') {
     const userInput = document.getElementById('loginOperatorWA')?.value.trim();
     const pin = document.getElementById('loginPinKandang')?.value.trim();
-    const kandangSelect = document.getElementById('loginKandangSelect')?.value || 'k01';
 
     if (!userInput || !pin) {
       alert('Harap masukkan User ID dan PIN Anak Kandang!');
@@ -688,31 +687,38 @@ async function submitLogin(role) {
 
     const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
     if (!Array.isArray(list) || list.length === 0) {
-      alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Anak Kandang yang terdaftar di perangkat ini.\n\nAkun Anak Kandang HANYA DAPAT DIBUAT OLEH OWNER di menu Akun (maksimal 3 akun). Silakan minta Owner untuk mendaftarkan User ID Anda.');
+      if (FlokioDB.isCloudOnline && !FlokioDB.isCloudOnline()) {
+        alert('⚠️ KONEKSI INTERNET TERPUTUS!\n\nTidak dapat terhubung ke Cloud Database. Pastikan HP Anda memiliki sinyal internet lalu coba login lagi.');
+      } else {
+        alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Anak Kandang yang terdaftar di Cloud Database.\n\nSilakan minta Owner Anda untuk mendaftarkan User ID Anda di menu Akun.');
+      }
       return;
     }
 
     const cleanInput = userInput.toLowerCase();
     const cleanDigits = userInput.replace(/\D/g, '');
 
-    const matched = list.find(a => {
-      // 1. User ID (Case-Insensitive) - Prioritas Utama
-      const userMatch = a.user && a.user.trim().toLowerCase() === cleanInput;
+    // 1. Prioritaskan pencocokan User ID unik + PIN
+    let matched = list.find(a =>
+      a && a.aktif !== false && a.pin === pin &&
+      a.user && a.user.trim().toLowerCase() === cleanInput
+    );
 
-      // 2. Nama Petugas tanpa spasi (misal: "Asep Sunandar" cocok dengan "asepsunandar" atau "asep")
-      const namaMatch = (a.nama && a.nama.replace(/\s+/g, '').toLowerCase() === cleanInput) ||
-                        (a.nama && a.nama.trim().toLowerCase() === cleanInput);
-
-      // 3. Fallback jika ada yang masih login menggunakan nomor WhatsApp
-      const cleanDB = (a.wa || '').replace(/\D/g, '');
-      const waMatch = (cleanDigits.length >= 8 && cleanDB.length >= 8 && (
-        cleanDB === cleanDigits ||
-        cleanDB.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
-        cleanDB.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
-      )) || (a.wa && a.wa.trim() === userInput);
-
-      return (userMatch || namaMatch || waMatch) && a.pin === pin && a.aktif !== false;
-    });
+    // 2. Fallback: Nama atau No. WA + PIN
+    if (!matched) {
+      matched = list.find(a => {
+        if (!a || a.aktif === false || a.pin !== pin) return false;
+        const namaMatch = (a.nama && a.nama.replace(/\s+/g, '').toLowerCase() === cleanInput) ||
+                          (a.nama && a.nama.trim().toLowerCase() === cleanInput);
+        const cleanDB = (a.wa || '').replace(/\D/g, '');
+        const waMatch = (cleanDigits.length >= 8 && cleanDB.length >= 8 && (
+          cleanDB === cleanDigits ||
+          cleanDB.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
+          cleanDB.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
+        )) || (a.wa && a.wa.trim() === userInput);
+        return namaMatch || waMatch;
+      });
+    }
 
     if (matched) {
       currentPenjaga = matched;
@@ -735,7 +741,8 @@ async function submitLogin(role) {
       currentOwner = ownerOfAK;
       await FlokioDB.saveSetting('owner_account', ownerOfAK);
 
-      const targetKandang = matched.kandang_id || kandangSelect;
+      // Otomatis arahkan ke kandang penugasan yang sudah ditentukan Owner
+      const targetKandang = matched.kandang_id || null;
       currentPenjaga.kandang_id = targetKandang;
       await FlokioDB.saveSetting('current_penjaga', currentPenjaga);
 
@@ -775,23 +782,25 @@ async function submitLogin(role) {
     const cleanUserInput = userInput.toLowerCase();
     const cleanDigits = userInput.replace(/\D/g, '');
 
-    const matchedOwner = ownersList.find(o => {
-      // 1. Cocokkan User ID secara Case-Insensitive (misal: "Supardi" cocok dengan "supardi")
+    // 1. Prioritas Utama: Cocokkan User ID unik atau Nomor WA unik
+    let matchedOwner = ownersList.find(o => {
       const userMatch = o.user && (o.user.trim().toLowerCase() === cleanUserInput);
-
-      // 2. Cocokkan Nama Lengkap tanpa spasi secara Case-Insensitive (misal: "BudiSantoso" cocok dengan "Budi Santoso")
-      const namaMatch = o.nama && (o.nama.replace(/\s+/g, '').toLowerCase() === cleanUserInput);
-
-      // 3. Cocokkan Nomor WhatsApp (mendukung format 08..., 628..., +628..., dan strip)
       const cleanDBWA = (o.wa || '').replace(/\D/g, '');
       const waMatch = (cleanDigits.length >= 8 && cleanDBWA.length >= 8 && (
         cleanDBWA === cleanDigits ||
         cleanDBWA.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
         cleanDBWA.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
       )) || (o.wa && o.wa.trim() === userInput);
-
-      return (userMatch || namaMatch || waMatch);
+      return userMatch || waMatch;
     });
+
+    // 2. Fallback: Jika login pakai Nama Lengkap (anti-bentrok jika ada 2 owner bernama sama, cek PIN sekaligus)
+    if (!matchedOwner) {
+      const byName = ownersList.filter(o => o.nama && (o.nama.replace(/\s+/g, '').toLowerCase() === cleanUserInput || o.nama.trim().toLowerCase() === cleanUserInput));
+      if (byName.length > 0) {
+        matchedOwner = byName.find(o => o.pin === pass) || byName[0];
+      }
+    }
 
     if (!matchedOwner) {
       alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" tidak ditemukan di Cloud Database.\n\nPastikan ejaan User ID sudah benar dan akun sudah dibuat di Portal Master Developer (master.html).`);
@@ -3429,13 +3438,12 @@ async function renderKandangScreen() {
 }
 
 async function renderKandangDropdowns() {
-  const isLoginPage = currentScreen === 'login';
-  const myKandangs = await getOwnerKandangs();
-  const allK = (await FlokioDB.getAllKandang()) || [];
-  const kandangs = isLoginPage ? (allK.length > 0 ? allK : myKandangs) : myKandangs;
+  // Jangan bocorkan daftar kandang semua owner di halaman login publik
+  if (currentScreen === 'login' && !getActiveOwnerId()) return;
+
+  const kandangs = await getOwnerKandangs();
 
   const sTablet = document.getElementById('selectKandangTablet');
-  const sLogin = document.getElementById('loginKandangSelect');
   const sModalAK = document.getElementById('inputTambahKandangAK');
 
   let optsHtml = '';
@@ -3457,18 +3465,8 @@ async function renderKandangDropdowns() {
     }
   }
 
-  if (sLogin) {
-    sLogin.innerHTML = optsHtml;
-    if (activeKandangId && kandangs.some(k => k.id === activeKandangId)) {
-      sLogin.value = activeKandangId;
-    }
-  }
-
   if (sModalAK) {
-    const myOptsHtml = myKandangs.length === 0
-      ? '<option value="">(Belum Ada Kandang Terdaftar)</option>'
-      : myKandangs.map(k => `<option value="${escapeHtml(k.id)}">🏢 ${escapeHtml(k.nama)} (${escapeHtml(k.tipe || 'Closed House')})</option>`).join('');
-    sModalAK.innerHTML = myOptsHtml;
+    sModalAK.innerHTML = optsHtml;
   }
 }
 
