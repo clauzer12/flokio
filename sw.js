@@ -1,5 +1,5 @@
 // Flokio PWA Service Worker - Offline Cache Strategy
-const CACHE_NAME = 'flokio-cache-v22';
+const CACHE_NAME = 'flokio-cache-v23';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -7,9 +7,9 @@ const ASSETS_TO_CACHE = [
   './manifest.json',
   './css/style.css',
   './js/app.js',
-  './js/app.js?v=22',
+  './js/app.js?v=23',
   './js/db.js',
-  './js/db.js?v=22',
+  './js/db.js?v=23',
   './assets/icons/flokio_mascot.jpg'
 ];
 
