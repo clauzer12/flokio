@@ -374,6 +374,71 @@
       <!-- ========================================================================= -->
       <section id="screenBeranda" class="screen-view p-4 space-y-4 flex-1 hidden fade-in">
         
+        <!-- BAR NAVIGASI LANTAI (TAMPIL OTOMATIS JIKA KANDANG > 1 LANTAI) -->
+        <div id="berandaFloorBar" class="hidden bg-white border border-slate-200 rounded-2xl p-2 shadow-2xs flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <!-- Di-render dinamis oleh renderFloorSwitcher() -->
+        </div>
+
+        <!-- RINGKASAN GABUNGAN 1 KANDANG (SEMUA LANTAI - TAMPIL SAAT PILIH TAB "TOTAL KANDANG") -->
+        <div id="cardTotalKandangSummary" class="hidden space-y-3">
+          <div class="rounded-2xl p-4 text-white shadow-md bg-gradient-to-br from-[#1E293B] via-[#3B5166] to-[#0F172A] space-y-3">
+            <div class="flex items-start justify-between">
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h3 class="font-extrabold text-base tracking-tight" id="totalKandangTitle">Kandang 01</h3>
+                  <span class="text-[10px] bg-emerald-400/20 text-emerald-200 border border-emerald-400/30 font-bold px-2 py-0.5 rounded-full" id="totalKandangFloorsBadge">Gabungan 3 Lantai</span>
+                </div>
+                <p class="text-xs text-slate-300 mt-0.5" id="totalKandangSubInfo">Total Populasi Awal: 0 ekor</p>
+              </div>
+              <span class="text-xs font-bold bg-white text-[#3B5166] px-2.5 py-1 rounded-xl shadow-xs" id="totalKandangUmurBadge">Hari ke-0</span>
+            </div>
+            <div class="grid grid-cols-4 gap-2 text-center text-xs">
+              <div class="bg-white/10 rounded-xl p-2">
+                <span class="text-[10px] text-slate-200 block">Deplesi Total</span>
+                <span class="font-extrabold text-sm text-white" id="totalKandangDeplesi">0.0%</span>
+              </div>
+              <div class="bg-white/10 rounded-xl p-2">
+                <span class="text-[10px] text-slate-200 block">Sisa Ayam</span>
+                <span class="font-extrabold text-sm text-white" id="totalKandangSisa">0</span>
+              </div>
+              <div class="bg-white/10 rounded-xl p-2">
+                <span class="text-[10px] text-slate-200 block">FCR Gabungan</span>
+                <span class="font-extrabold text-sm text-emerald-300" id="totalKandangFCR">-</span>
+              </div>
+              <div class="bg-white/10 rounded-xl p-2">
+                <span class="text-[10px] text-slate-200 block">Est. IP</span>
+                <span class="font-extrabold text-sm text-amber-300" id="totalKandangIP">-</span>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs pt-1">
+              <div class="bg-white/10 rounded-xl px-3 py-2 flex items-center justify-between">
+                <span class="text-[10px] text-slate-200">Total Pakan</span>
+                <strong class="text-white" id="totalKandangPakan">0 Kg</strong>
+              </div>
+              <div class="bg-white/10 rounded-xl px-3 py-2 flex items-center justify-between">
+                <span class="text-[10px] text-slate-200">Rata-rata BW</span>
+                <strong class="text-white" id="totalKandangBW">- gr</strong>
+              </div>
+            </div>
+          </div>
+
+          <!-- Rincian Performa Per Lantai -->
+          <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-2.5">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div>
+                <h4 class="text-xs font-bold text-slate-900">📊 Rincian per Lantai (Input Terpisah)</h4>
+                <p class="text-[10px] text-slate-500">Klik salah satu lantai untuk input recording harian atau cek detail</p>
+              </div>
+              <button type="button" id="btnPanenGabungan" onclick="openModalPanen()" class="px-3 py-1.5 bg-[#3B5166] hover:bg-[#2C3E50] text-white font-bold text-[11px] rounded-xl shadow-xs transition-colors flex items-center gap-1">
+                <span>⚖️</span> <span>Panen & IP Total</span>
+              </button>
+            </div>
+            <div id="totalKandangBreakdownList" class="space-y-2 text-xs">
+              <!-- Di-render dinamis -->
+            </div>
+          </div>
+        </div>
+
         <!-- KARTU FLOK AKTIF (MODE OWNER - DINAMIS) -->
         <div id="cardFlokOwnerActive" class="hidden rounded-2xl p-4 text-white shadow-md relative overflow-hidden bg-gradient-navy">
           <div class="flex justify-between items-start mb-3">
@@ -701,12 +766,15 @@
         <div class="flex items-center justify-between no-print">
           <div>
             <h3 class="text-sm font-bold text-slate-900">Lembar Rekapitulasi Flok (Audit Kertas)</h3>
-            <p class="text-[11px] text-slate-500">Kandang 01 • <strong id="rekapFlokInfo">Kandang Bersih (Belum Ada Flok Aktif)</strong></p>
+            <p class="text-[11px] text-slate-500"><span id="rekapKandangLabel">Kandang 01</span> • <strong id="rekapFlokInfo">Kandang Bersih (Belum Ada Flok Aktif)</strong></p>
           </div>
           <button onclick="openModalPrintChoice()" class="text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1 active:scale-95 transition-all">
             🖨️ Cetak / PDF
           </button>
         </div>
+
+        <!-- BAR NAVIGASI LANTAI DI REKAP -->
+        <div id="rekapFloorBar" class="hidden no-print bg-white border border-slate-200 rounded-2xl p-2 shadow-2xs flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
 
         <!-- ================= KOP RESMI CETAK FISIK / PDF (Hanya Tampil Saat Print) ================= -->
         <div id="printOfficialHeader" class="hidden">
@@ -1047,7 +1115,7 @@
             <input type="date" id="inputChickinDate" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 font-bold text-slate-800">
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-2">
+        <div id="chickinSinglePopRow" class="grid grid-cols-2 gap-2">
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Populasi Awal DOC</label>
             <input type="number" id="inputChickinPopulasi" value="5000" step="100" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-bold text-slate-800">
@@ -1056,6 +1124,15 @@
             <label class="block font-semibold text-slate-700 mb-1">Bobot DOC (gram)</label>
             <input type="number" id="inputChickinBobotDOC" value="42" step="1" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-bold text-slate-800">
           </div>
+        </div>
+        <!-- INPUT POPULASI PER LANTAI (OTOMATIS MUNCUL JIKA KANDANG > 1 LANTAI) -->
+        <div id="chickinMultiFloorPopBox" class="hidden p-3 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-sky-900 text-[11px]">🧱 Populasi DOC per Lantai</span>
+            <span class="text-[10px] font-bold text-sky-800 bg-white px-2 py-0.5 rounded-full border border-sky-200" id="chickinMultiFloorTotalLabel">Total: 0 ekor</span>
+          </div>
+          <div id="chickinMultiFloorInputs" class="grid grid-cols-2 gap-2"></div>
+          <p class="text-[10px] text-sky-700">Isi 0 jika ada lantai yang tidak diisi DOC pada siklus ini.</p>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
@@ -1446,9 +1523,21 @@
           <label class="block font-semibold text-slate-700 mb-1">Nama Gedung Kandang</label>
           <input type="text" id="inputNewKandangName" placeholder="Contoh: Kandang 01" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
         </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Kapasitas Maksimal (Ekor)</label>
-          <input type="number" id="inputNewKandangKap" value="5000" placeholder="5000" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Kapasitas Total (Ekor)</label>
+            <input type="number" id="inputNewKandangKap" value="15000" placeholder="15000" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Jumlah Lantai (Floor)</label>
+            <select id="inputNewKandangFloors" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+              <option value="1">1 Lantai</option>
+              <option value="2">2 Lantai</option>
+              <option value="3" selected>3 Lantai</option>
+              <option value="4">4 Lantai</option>
+              <option value="5">5 Lantai</option>
+            </select>
+          </div>
         </div>
       </div>
       <div class="flex gap-2 pt-2">
@@ -1475,9 +1564,21 @@
           <label class="block font-semibold text-slate-700 mb-1">Nama Gedung Kandang</label>
           <input type="text" id="inputEditKandangName" placeholder="Contoh: Kandang 01" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
         </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Kapasitas Maksimal (Ekor)</label>
-          <input type="number" id="inputEditKandangKap" min="1" placeholder="5000" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Kapasitas Total (Ekor)</label>
+            <input type="number" id="inputEditKandangKap" min="1" placeholder="5000" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 mb-1">Jumlah Lantai (Floor)</label>
+            <select id="inputEditKandangFloors" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+              <option value="1">1 Lantai</option>
+              <option value="2">2 Lantai</option>
+              <option value="3">3 Lantai</option>
+              <option value="4">4 Lantai</option>
+              <option value="5">5 Lantai</option>
+            </select>
+          </div>
         </div>
       </div>
       <div class="flex gap-2 pt-2">
@@ -1596,12 +1697,20 @@
           <label class="block font-bold text-slate-700 mb-1">No. WhatsApp Petugas (Opsional)</label>
           <input type="tel" id="inputTambahWAAK" placeholder="08xxxxxxxxxx (opsional)" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
         </div>
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">Penugasan Kandang</label>
-          <select id="inputTambahKandangAK" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
-            <option value="k01">🏢 Kandang 01 (Closed House)</option>
-            <option value="k02">🏢 Kandang 02 (Persiapan)</option>
-          </select>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Penugasan Kandang</label>
+            <select id="inputTambahKandangAK" onchange="updateModalAKFloorOptions()" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+              <option value="k01">🏢 Kandang 01</option>
+            </select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Akses Lantai (Floor)</label>
+            <select id="inputTambahLantaiAK" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-2.5 text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#3B5166]">
+              <option value="all">Semua Lantai</option>
+              <option value="1">Khusus Lantai 1</option>
+            </select>
+          </div>
         </div>
         <div>
           <label class="block font-bold text-slate-700 mb-1">PIN Akses Masuk (4-Digit)</label>
@@ -1729,8 +1838,8 @@
     Aksi Berhasil
   </div>
 
-  <!-- Application Scripts (Bust Cache v30 - Hide Backup/Reset Card from Operator & Remove Legacy Cloud Toggle) -->
-  <script src="./js/db.js?v=30"></script>
-  <script src="./js/app.js?v=30"></script>
+  <!-- Application Scripts (Bust Cache v31 - Multi-Floor per Kandang & Combined 1-Kandang IP) -->
+  <script src="./js/db.js?v=31"></script>
+  <script src="./js/app.js?v=31"></script>
 </body>
 </html>

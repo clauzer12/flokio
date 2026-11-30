@@ -476,21 +476,39 @@ window.FlokioDB = {
     return getAllRecords(db, 'flok');
   },
 
-  getActiveFlokByKandang: async (kandangId, ownerId = null) => {
-    if (!kandangId) return null;
+  getFloksByKandang: async (kandangId, ownerId = null) => {
+    if (!kandangId) return [];
     const db = await openDB();
-    let floks = [];
-
     let q = `kandang_id=eq.${encodeURIComponent(kandangId)}`;
     if (ownerId) q += `&owner_id=eq.${encodeURIComponent(ownerId)}`;
 
     const cloudRows = await sbSelect('flokio_flok', q);
     if (cloudRows !== null) {
-      floks = cloudRows.map(r => r.data).filter(Boolean);
+      const floks = cloudRows.map(r => r.data).filter(Boolean);
       for (const f of floks) await putRecord(db, 'flok', f);
-    } else {
-      const all = await getAllRecords(db, 'flok');
-      floks = all.filter(f => f.kandang_id === kandangId && (!ownerId || f.owner_id === ownerId));
+      return floks;
+    }
+    const all = await getAllRecords(db, 'flok');
+    return all.filter(f => f.kandang_id === kandangId && (!ownerId || f.owner_id === ownerId));
+  },
+
+  getActiveFloksByKandang: async (kandangId, ownerId = null) => {
+    const floks = await window.FlokioDB.getFloksByKandang(kandangId, ownerId);
+    const aktif = floks.filter(f => f && f.status_siklus === 'berjalan');
+    // Jika ada flok berjalan, kembalikan semuanya urut per lantai (1, 2, 3...)
+    if (aktif.length > 0) {
+      return aktif.sort((a, b) => (Number(a.lantai) || 1) - (Number(b.lantai) || 1));
+    }
+    return [];
+  },
+
+  getActiveFlokByKandang: async (kandangId, ownerId = null, lantai = null) => {
+    if (!kandangId) return null;
+    let floks = await window.FlokioDB.getFloksByKandang(kandangId, ownerId);
+
+    if (lantai !== null && lantai !== undefined && lantai !== 'all') {
+      const targetLantai = Number(lantai) || 1;
+      floks = floks.filter(f => (Number(f.lantai) || 1) === targetLantai);
     }
 
     const aktif = floks.find(f => f.status_siklus === 'berjalan');
