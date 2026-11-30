@@ -481,7 +481,8 @@ async function reloadAppData() {
   if (activeKandangId) {
     kandangFloorFloks = await FlokioDB.getActiveFloksByKandang(activeKandangId, getActiveOwnerId());
 
-    for (const f of kandangFloorFloks) {
+    // Muat catatan harian semua lantai SECARA PARALEL (jauh lebih cepat!)
+    await Promise.all(kandangFloorFloks.map(async (f) => {
       if (!f.standar_mingguan) {
         f.standar_mingguan = {
           m1: { umur: 7, std_bw_gram: 185, std_fcr: 0.90 },
@@ -492,7 +493,7 @@ async function reloadAppData() {
         await FlokioDB.saveFlok(f);
       }
       kandangFloorLogsMap[f.id] = await FlokioDB.getDailyLogsByFlok(f.id);
-    }
+    }));
 
     if (activeFloor === 'all') {
       activeFlok = kandangFloorFloks[0] || null;
@@ -1567,6 +1568,7 @@ async function handleLogout() {
   selectedLokasiFilter = 'all';
   currentOwner = null;
   currentPenjaga = null;
+  if (FlokioDB.clearCache) FlokioDB.clearCache();
   try {
     await FlokioDB.saveSetting('current_penjaga', null);
     await FlokioDB.saveSetting('owner_account', null);
@@ -3992,19 +3994,27 @@ async function renderKandangScreen() {
     ? list
     : list.filter(k => getKandangLokasi(k) === selectedLokasiFilter);
 
-  let html = '';
-  for (const k of filteredList) {
+  // Muat flok & log seluruh kandang SECARA PARALEL agar halaman Kandang terbuka seketika!
+  const oid = getActiveOwnerId();
+  const cardDataList = await Promise.all(filteredList.map(async (k) => {
     const numFloors = Math.max(1, Number(k.jumlah_lantai) || 1);
     const kLokasi = getKandangLokasi(k);
-    const activeFloks = await FlokioDB.getActiveFloksByKandang(k.id, getActiveOwnerId());
+    const activeFloks = await FlokioDB.getActiveFloksByKandang(k.id, oid);
+    const logsPerFlok = await Promise.all(activeFloks.map(fl => FlokioDB.getDailyLogsByFlok(fl.id)));
+    return { k, numFloors, kLokasi, activeFloks, logsPerFlok };
+  }));
+
+  let html = '';
+  for (const { k, numFloors, kLokasi, activeFloks, logsPerFlok } of cardDataList) {
     const isKosong = activeFloks.length === 0;
 
     let popSisa = 0;
     let umur = 0;
     let totalPakanK = 0;
     let totalBioK = 0;
-    for (const fl of activeFloks) {
-      const logs = await FlokioDB.getDailyLogsByFlok(fl.id);
+    for (let i = 0; i < activeFloks.length; i++) {
+      const fl = activeFloks[i];
+      const logs = logsPerFlok[i] || [];
       const m = computeFlokMetrics(fl, logs);
       popSisa += (Number(m.sisaAyam) || 0);
       if ((Number(m.maxLoggedUmur) || 0) > umur) umur = Number(m.maxLoggedUmur) || 0;

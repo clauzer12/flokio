@@ -18,6 +18,28 @@ let dbInstance = null;
 let cloudOnlineStatus = true;
 let migrationChecked = false;
 
+// ================= IN-MEMORY SMART CACHE & DEDUP (BIAR UI NGEBUT <50ms) =================
+const SB_CACHE_TTL_MS = 15000; // 15 detik cache RAM, otomatis di-reset setiap ada simpan/hapus
+const sbMemCache = new Map();
+const sbInFlight = new Map();
+
+function invalidateCloudCache(table = null) {
+  if (!table) {
+    sbMemCache.clear();
+    return;
+  }
+  const cascadeMap = {
+    flokio_owners: ['flokio_owners', 'flokio_anak_kandang', 'flokio_kandang', 'flokio_flok', 'flokio_catatan_harian'],
+    flokio_kandang: ['flokio_kandang', 'flokio_flok', 'flokio_catatan_harian'],
+    flokio_flok: ['flokio_flok', 'flokio_catatan_harian']
+  };
+  const targets = new Set(cascadeMap[table] || [table]);
+  for (const key of sbMemCache.keys()) {
+    const tbl = key.split('|')[0];
+    if (targets.has(tbl)) sbMemCache.delete(key);
+  }
+}
+
 // Helper HTTP Client untuk Supabase PostgREST API
 async function sbFetch(path, options = {}) {
   const controller = new AbortController();
@@ -56,27 +78,67 @@ async function sbFetch(path, options = {}) {
   }
 }
 
-async function sbSelect(table, query = '') {
+async function sbSelect(table, query = '', forceFresh = false) {
+  const cacheKey = `${table}|${query}`;
+  const now = Date.now();
+
+  if (!forceFresh) {
+    const cached = sbMemCache.get(cacheKey);
+    if (cached && (now - cached.ts) < SB_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    if (sbInFlight.has(cacheKey)) {
+      return sbInFlight.get(cacheKey);
+    }
+  }
+
   const q = query ? `?${query}` : '';
-  const res = await sbFetch(`${table}${q}`, { method: 'GET' });
-  return res.ok && Array.isArray(res.data) ? res.data : null;
+  const promise = sbFetch(`${table}${q}`, { method: 'GET' }).then((res) => {
+    sbInFlight.delete(cacheKey);
+    if (res.ok && Array.isArray(res.data)) {
+      sbMemCache.set(cacheKey, { data: res.data, ts: Date.now() });
+      return res.data;
+    }
+    return null;
+  }).catch(() => {
+    sbInFlight.delete(cacheKey);
+    return null;
+  });
+
+  sbInFlight.set(cacheKey, promise);
+  return promise;
 }
 
 async function sbUpsert(table, rows) {
   const payload = Array.isArray(rows) ? rows : [rows];
   if (payload.length === 0) return { ok: true };
-  return sbFetch(table, {
+  const res = await sbFetch(table, {
     method: 'POST',
     headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify(payload)
   });
+  invalidateCloudCache(table);
+  return res;
 }
 
 async function sbDelete(table, filterQuery) {
-  return sbFetch(`${table}?${filterQuery}`, {
+  const res = await sbFetch(`${table}?${filterQuery}`, {
     method: 'DELETE',
     headers: { 'Prefer': 'return=minimal' }
   });
+  invalidateCloudCache(table);
+  return res;
+}
+
+// Helper background batch write ke IndexedDB (tidak memblokir UI!)
+function cacheBatchInBackground(db, storeName, items) {
+  try {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    for (const item of items) {
+      if (item) store.put(item);
+    }
+  } catch (_) {}
 }
 
 // ================= INDEXEDDB OFFLINE CACHE ENGINE =================
@@ -380,6 +442,7 @@ window.FlokioDB = {
   open: openDB,
   openDB: openDB,
   isCloudOnline: () => cloudOnlineStatus,
+  clearCache: () => invalidateCloudCache(),
 
   // ---------- CATATAN HARIAN (DAILY LOGS) ----------
   saveDailyLog: async (log) => {
@@ -400,16 +463,9 @@ window.FlokioDB = {
     if (!flokId) return [];
     const cloudRows = await sbSelect('flokio_catatan_harian', `flok_id=eq.${encodeURIComponent(flokId)}&order=umur_hari.asc`);
     if (cloudRows !== null) {
-      const logs = cloudRows.map(r => r.data).filter(Boolean);
-      // Update cache lokal untuk flok ini
-      const localAll = await getAllRecords(db, 'catatan_harian');
-      for (const old of localAll.filter(x => x.flok_id === flokId)) {
-        await deleteRecord(db, 'catatan_harian', old.id);
-      }
-      for (const l of logs) {
-        await putRecord(db, 'catatan_harian', l);
-      }
-      return logs.sort((a, b) => a.umur_hari - b.umur_hari);
+      const logs = cloudRows.map(r => r.data).filter(Boolean).sort((a, b) => a.umur_hari - b.umur_hari);
+      cacheBatchInBackground(db, 'catatan_harian', logs);
+      return logs;
     }
     const all = await getAllRecords(db, 'catatan_harian');
     return all.filter(item => item.flok_id === flokId).sort((a, b) => a.umur_hari - b.umur_hari);
@@ -565,12 +621,7 @@ window.FlokioDB = {
     const cloudRows = await sbSelect('flokio_kandang', `owner_id=eq.${encodeURIComponent(ownerId)}`);
     if (cloudRows !== null) {
       const list = cloudRows.map(r => r.data).filter(Boolean);
-      // Sinkronkan cache lokal khusus owner ini
-      const localAll = await getAllRecords(db, 'kandang');
-      for (const old of localAll.filter(x => x.owner_id === ownerId)) {
-        await deleteRecord(db, 'kandang', old.id);
-      }
-      for (const k of list) await putRecord(db, 'kandang', k);
+      cacheBatchInBackground(db, 'kandang', list);
       return list;
     }
 
