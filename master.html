@@ -138,7 +138,7 @@
               Khusus Gua
             </span>
             <span class="text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full">
-              ☁️ Cloud Supabase Aktif (v25)
+              ☁️ Cloud Supabase Aktif (v26)
             </span>
           </div>
           <p class="text-xs text-slate-400">
@@ -405,7 +405,7 @@
   <!-- ========================================================================= -->
   <!-- 4. LOGIC ENGINE & SCRIPT                                                  -->
   <!-- ========================================================================= -->
-  <script src="js/db.js?v=25"></script>
+  <script src="js/db.js?v=26"></script>
   <script>
     // State
     let isMasterUnlocked = false;
@@ -701,7 +701,8 @@
       };
 
       ownerAccountsList.unshift(newOwner);
-      await saveOwnerAccounts();
+      const saveRes = await FlokioDB.saveOwner(newOwner);
+      try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
 
       // Reset form
       document.getElementById('ownerNama').value = '';
@@ -714,9 +715,9 @@
       renderOwnerCards();
 
       // Tawarkan kirim via WhatsApp
-      const cloudStatus = (window.FlokioDB && FlokioDB.isCloudOnline && FlokioDB.isCloudOnline())
+      const cloudStatus = (saveRes && saveRes.ok)
         ? '☁️ TERSIMPAN KE CLOUD SUPABASE! Akun ini langsung bisa login di HP/Tablet/Laptop mana saja.'
-        : '⚠️ Mode Offline: Tersimpan di perangkat ini (akan tersinkron saat online).';
+        : '⚠️ Gagal tersimpan ke Cloud (' + (saveRes?.error || 'Offline') + '). Cek koneksi internet Anda.';
       if (confirm(`🎉 Akun Owner untuk "${nama}" BERHASIL DIBUAT!\n\n${cloudStatus}\n\nUser ID: ${user}\nNo. WA: ${wa}\nPIN: ${pin}\n\nApakah Anda ingin menyalin detail login untuk dikirimkan via WhatsApp?`)) {
         openActivationModalFor(newOwner.id);
       }

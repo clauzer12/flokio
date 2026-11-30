@@ -590,10 +590,11 @@ async function ensureAuthData() {
     } catch (_) {}
 
     const savedOwner = await FlokioDB.getSetting('owner_account');
-    if (savedOwner && savedOwner.nama) {
+    const savedSess = getSavedSession();
+    if (savedSess && savedSess.isLoggedIn && savedOwner && savedOwner.nama) {
       currentOwner = savedOwner;
-    } else if (ownerList && ownerList.length > 0) {
-      currentOwner = ownerList[0];
+    } else {
+      currentOwner = null;
     }
   } catch (e) {
     console.warn('[Auth] Gagal inisialisasi akun:', e);
@@ -763,7 +764,11 @@ async function submitLogin(role) {
 
     const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
     if (!Array.isArray(ownersList) || ownersList.length === 0) {
-      alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Owner yang terdaftar di Cloud Database.\n\nSilakan buat akun Owner terlebih dahulu melalui Portal Master Developer (master.html).');
+      if (FlokioDB.isCloudOnline && !FlokioDB.isCloudOnline()) {
+        alert('⚠️ KONEKSI INTERNET TERPUTUS!\n\nTidak dapat terhubung ke Cloud Database. Pastikan HP/perangkat Anda memiliki koneksi internet lalu coba login lagi.');
+      } else {
+        alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Owner yang terdaftar di Cloud Database.\n\nSilakan buat akun Owner terlebih dahulu melalui Portal Master Developer (master.html).');
+      }
       return;
     }
 
@@ -1306,8 +1311,7 @@ async function submitTambahAnakKandang() {
     dibuat_pada: new Date().toISOString()
   };
 
-  allAK.push(newAK);
-  await FlokioDB.saveSetting('anak_kandang_list', allAK);
+  await FlokioDB.saveAnakKandang(newAK);
 
   closeModalTambahAnakKandang();
   await renderManajemenAnakKandang();
@@ -1322,11 +1326,10 @@ async function deleteAnakKandang(id) {
   const target = list.find(a => a.id === id);
   if (!target) return;
 
-  const konfirm = confirm(`Apakah Anda yakin ingin menghapus akun petugas "${target.nama}"?\n\nSetelah dihapus, 1 slot akan terbuka kembali untuk didaftarkan petugas baru (maks. 3 akun).`);
+  const konfirm = confirm(`Apakah Anda yakin ingin menghapus akun petugas "${target.nama}"?\n\nSetelah dihapus, 1 slot akan terbuka kembali untuk didaftarkan petugas baru.`);
   if (!konfirm) return;
 
-  list = list.filter(a => a.id !== id);
-  await FlokioDB.saveSetting('anak_kandang_list', list);
+  await FlokioDB.deleteAnakKandang(id);
 
   await renderManajemenAnakKandang();
   await renderBerandaAnakKandangList();

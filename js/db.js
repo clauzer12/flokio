@@ -366,23 +366,13 @@ function clearStore(db, storeName) {
   });
 }
 
-// Helper: sinkronkan daftar array ke tabel Supabase (upsert item baru/ubah, hapus item yang sudah dibuang)
+// Helper: sinkronkan daftar array ke tabel Supabase (upsert aman tanpa menghapus akun yang dibuat dari perangkat lain)
 async function syncArrayToCloudTable(table, items, mapRowFn) {
-  const existing = await sbSelect(table, 'select=id');
   const rows = (Array.isArray(items) ? items : []).filter(x => x && x.id).map(mapRowFn);
-
   if (rows.length > 0) {
-    await sbUpsert(table, rows);
+    return sbUpsert(table, rows);
   }
-
-  if (Array.isArray(existing)) {
-    const newIds = new Set(rows.map(r => r.id));
-    for (const ex of existing) {
-      if (!newIds.has(ex.id)) {
-        await sbDelete(table, `id=eq.${encodeURIComponent(ex.id)}`);
-      }
-    }
-  }
+  return { ok: true };
 }
 
 // ================= EXPORT API DATABASE (CLOUD-FIRST + OFFLINE CACHE) =================
@@ -591,6 +581,57 @@ window.FlokioDB = {
   clearAllKandang: async () => {
     const db = await openDB();
     await clearStore(db, 'kandang');
+    return true;
+  },
+
+  // ---------- SIMPAN & HAPUS OWNER / ANAK KANDANG SECARA ATOMIK (ANTI RACE-CONDITION) ----------
+  saveOwner: async (owner) => {
+    if (!owner || !owner.id) return { ok: false, error: 'Data owner tidak valid' };
+    const db = await openDB();
+    const res = await sbUpsert('flokio_owners', {
+      id: owner.id,
+      user_id: (owner.user || '').toLowerCase(),
+      wa: owner.wa || '',
+      data: owner,
+      updated_at: new Date().toISOString()
+    });
+    const owRec = await getRecord(db, 'settings', 'owner_accounts_list');
+    const owArr = owRec && Array.isArray(owRec._val) ? owRec._val : [];
+    const idx = owArr.findIndex(o => o.id === owner.id);
+    if (idx >= 0) owArr[idx] = owner;
+    else owArr.unshift(owner);
+    await putRecord(db, 'settings', { key: 'owner_accounts_list', _val: owArr });
+    try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(owArr)); } catch (_) {}
+    return res;
+  },
+
+  saveAnakKandang: async (ak) => {
+    if (!ak || !ak.id) return { ok: false, error: 'Data anak kandang tidak valid' };
+    const db = await openDB();
+    const res = await sbUpsert('flokio_anak_kandang', {
+      id: ak.id,
+      owner_id: ak.owner_id || null,
+      user_id: (ak.user || '').toLowerCase(),
+      data: ak,
+      updated_at: new Date().toISOString()
+    });
+    const akRec = await getRecord(db, 'settings', 'anak_kandang_list');
+    const akArr = akRec && Array.isArray(akRec._val) ? akRec._val : [];
+    const idx = akArr.findIndex(a => a.id === ak.id);
+    if (idx >= 0) akArr[idx] = ak;
+    else akArr.push(ak);
+    await putRecord(db, 'settings', { key: 'anak_kandang_list', _val: akArr });
+    return res;
+  },
+
+  deleteAnakKandang: async (akId) => {
+    if (!akId) return false;
+    const db = await openDB();
+    await sbDelete('flokio_anak_kandang', `id=eq.${encodeURIComponent(akId)}`);
+    const akRec = await getRecord(db, 'settings', 'anak_kandang_list');
+    const akArr = akRec && Array.isArray(akRec._val) ? akRec._val : [];
+    const cleaned = akArr.filter(a => a.id !== akId);
+    await putRecord(db, 'settings', { key: 'anak_kandang_list', _val: cleaned });
     return true;
   },
 
