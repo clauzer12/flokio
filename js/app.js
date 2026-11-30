@@ -291,21 +291,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Pastikan Akun Owner dan Tim Anak Kandang (Maks 3) siap
     await ensureAuthData();
 
-    // Muat data penjaga aktif jika ada
-    const akList = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+    // Muat data penjaga aktif HANYA jika ada sesi login aktif di perangkat ini (jangan pernah bocorkan akun lain)
+    const savedSessInit = getSavedSession();
     const savedPenjaga = await FlokioDB.getSetting('current_penjaga');
-    if (savedPenjaga && savedPenjaga.nama) {
-      currentPenjaga.nama = savedPenjaga.nama;
-      currentPenjaga.user = savedPenjaga.user || savedPenjaga.nama.replace(/\s+/g, '').toLowerCase();
-      currentPenjaga.wa = savedPenjaga.wa || '';
-      currentPenjaga.kandang_id = savedPenjaga.kandang_id || 'k01';
-    } else if (akList.length > 0) {
-      currentPenjaga = akList[0];
+    if (savedSessInit && savedSessInit.isLoggedIn && savedPenjaga && savedPenjaga.nama) {
+      currentPenjaga = {
+        ...savedPenjaga,
+        user: savedPenjaga.user || savedPenjaga.nama.replace(/\s+/g, '').toLowerCase(),
+        wa: savedPenjaga.wa || ''
+      };
     } else {
-      currentPenjaga = { nama: 'Petugas Kandang', user: 'petugas', wa: '', kandang_id: 'k01' };
+      currentPenjaga = null;
     }
-    const inputUserAK = document.getElementById('loginOperatorWA');
-    if (inputUserAK && currentPenjaga.user) inputUserAK.value = currentPenjaga.user;
 
     // Muat Flok Aktif (Bersih)
     await reloadAppData();
@@ -2447,7 +2444,7 @@ async function populatePrintHeader(cakupanText) {
 
   let kandangName = 'Kandang 01';
   if (activeKandangId) {
-    const k = await FlokioDB.getKandangById(activeKandangId);
+    const k = await FlokioDB.getKandang(activeKandangId);
     if (k && k.nama) kandangName = k.nama;
   }
 
@@ -2473,10 +2470,10 @@ async function populatePrintHeader(cakupanText) {
   const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
   if (metaTime) metaTime.innerText = `Dicetak: ${dateStr} • ${timeStr}`;
 
-  // Nama anak kandang penanggung jawab di tanda tangan
+  // Nama anak kandang penanggung jawab di tanda tangan (terisolasi per owner)
   try {
-    const allAK = await FlokioDB.getAnakKandangList();
-    const assignedAK = (allAK || []).find(a => a.kandang_id === activeKandangId);
+    const myAK = await getOwnerAnakKandangList();
+    const assignedAK = (myAK || []).find(a => a.kandang_id === activeKandangId);
     if (signAK) {
       signAK.innerText = assignedAK ? `( ${assignedAK.nama} )` : '( .................................................. )';
     }
@@ -2991,7 +2988,7 @@ async function resetSiklusFlokKeAwal() {
   if (!confirmed) return;
 
   try {
-    await FlokioDB.resetAllFlokAndLogs();
+    await FlokioDB.resetAllFlokAndLogs(getActiveOwnerId());
     activeFlok = null;
     dailyLogs = [];
     currentInputUmur = 1;
@@ -3255,7 +3252,7 @@ async function onSelectKandang(kandangId) {
   const kName = k ? k.nama : 'Kandang';
   const sTablet = document.getElementById('selectKandangTablet');
   if (sTablet) sTablet.value = kandangId;
-  activeFlok = await FlokioDB.getActiveFlokByKandang(activeKandangId);
+  activeFlok = await FlokioDB.getActiveFlokByKandang(activeKandangId, getActiveOwnerId());
   if (activeFlok) {
     dailyLogs = await FlokioDB.getDailyLogsByFlok(activeFlok.id);
   } else {
@@ -3376,7 +3373,7 @@ async function renderKandangScreen() {
 
   let html = '';
   for (const k of list) {
-    const flok = await FlokioDB.getActiveFlokByKandang(k.id);
+    const flok = await FlokioDB.getActiveFlokByKandang(k.id, getActiveOwnerId());
     const isKosong = !flok || flok.status_siklus === 'panen';
     const umur = flok ? (flok.umur_terakhir || (flok.tanggal_doc_in ? hitungUmurDOC(flok.tanggal_doc_in) : 0)) : 0;
     const logs = flok ? (await FlokioDB.getDailyLogsByFlok(flok.id)) : [];

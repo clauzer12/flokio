@@ -756,9 +756,30 @@ window.FlokioDB = {
     return record._val !== undefined ? record._val : record;
   },
 
-  // ---------- RESET & PEMBERSIHAN DATA ----------
-  resetAllFlokAndLogs: async () => {
+  // ---------- RESET & PEMBERSIHAN DATA (TERISOLASI PER OWNER JIKA ownerId DIBERIKAN) ----------
+  resetAllFlokAndLogs: async (ownerId = null) => {
     const db = await openDB();
+    if (ownerId) {
+      // Hanya reset flok & catatan harian milik ownerId ini (aman untuk multi-owner!)
+      const localF = await getAllRecords(db, 'flok');
+      const ownerFIds = new Set(localF.filter(f => f.owner_id === ownerId).map(f => f.id));
+      for (const fId of ownerFIds) await deleteRecord(db, 'flok', fId);
+      const localLogs = await getAllRecords(db, 'catatan_harian');
+      for (const l of localLogs) {
+        if (ownerFIds.has(l.flok_id)) await deleteRecord(db, 'catatan_harian', l.id);
+      }
+      // Di Supabase: hapus flok milik ownerId (ON DELETE CASCADE otomatis hapus catatan_harian terkait!)
+      await sbDelete('flokio_flok', `owner_id=eq.${encodeURIComponent(ownerId)}`);
+
+      const kandangs = await window.FlokioDB.getKandangsByOwner(ownerId);
+      for (const k of kandangs) {
+        k.status = 'kosong';
+        await window.FlokioDB.saveKandang(k);
+      }
+      return true;
+    }
+
+    // Reset global (hanya dipanggil dari Master Developer)
     await clearStore(db, 'flok');
     await clearStore(db, 'catatan_harian');
     await sbDelete('flokio_catatan_harian', 'id=neq.__never__');
