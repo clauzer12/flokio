@@ -402,7 +402,7 @@
   <!-- ========================================================================= -->
   <!-- 4. LOGIC ENGINE & SCRIPT                                                  -->
   <!-- ========================================================================= -->
-  <script src="js/db.js?v=20"></script>
+  <script src="js/db.js?v=21"></script>
   <script>
     // State
     let isMasterUnlocked = false;
@@ -794,17 +794,18 @@
       alert(`✅ Tier Akun Owner "${target.nama}" berhasil diubah menjadi: ${newTier.toUpperCase()}!`);
     }
 
-    // Hapus Akun Owner
+    // Hapus Akun Owner (Bersih total beserta kandang, flok, anak kandang & recording via Cascade Delete)
     async function deleteOwnerAccount(id) {
       const target = ownerAccountsList.find(o => o.id === id);
       if (!target) return;
 
-      if (!confirm(`⚠️ PERINGATAN: Apakah Anda yakin ingin MENGHAPUS akun Owner "${target.nama}" (${target.farm})?\n\nSetelah dihapus, Owner dan seluruh anak kandangnya tidak akan bisa lagi mengakses aplikasi.`)) {
+      if (!confirm(`⚠️ PERINGATAN: Apakah Anda yakin ingin MENGHAPUS akun Owner "${target.nama}" (${target.farm})?\n\nSeluruh data kandang, flok, catatan harian, dan anak kandang milik owner ini akan ikut dihapus permanen dari Cloud Database.`)) {
         return;
       }
 
+      await FlokioDB.deleteOwner(id);
       ownerAccountsList = ownerAccountsList.filter(o => o.id !== id);
-      await saveOwnerAccounts();
+      renderDashboardMetrics();
       renderOwnerCards();
     }
 

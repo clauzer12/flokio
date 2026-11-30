@@ -1,5 +1,5 @@
 // Flokio PWA Service Worker - Offline Cache Strategy
-const CACHE_NAME = 'flokio-cache-v20';
+const CACHE_NAME = 'flokio-cache-v21';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -7,9 +7,9 @@ const ASSETS_TO_CACHE = [
   './manifest.json',
   './css/style.css',
   './js/app.js',
-  './js/app.js?v=20',
+  './js/app.js?v=21',
   './js/db.js',
-  './js/db.js?v=20',
+  './js/db.js?v=21',
   './assets/icons/flokio_mascot.jpg'
 ];
 
@@ -43,6 +43,9 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   // Only handle GET requests
   if (event.request.method !== 'GET') return;
+
+  // Jangan pernah cache request API Supabase agar data cloud selalu fresh realtime
+  if (event.request.url.includes('supabase.co')) return;
 
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {

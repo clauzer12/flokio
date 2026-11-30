@@ -81,28 +81,12 @@ function getActiveOwnerId() {
 
 async function getOwnerKandangs() {
   const oid = getActiveOwnerId();
-  const allK = (await FlokioDB.getAllKandang()) || [];
-  if (!oid) return allK;
+  if (!oid) return [];
 
-  // 1. Ambil kandang yang terdaftar untuk owner aktif ini
-  let myK = allK.filter(k => k.owner_id === oid);
+  // 1. Ambil kandang khusus milik owner aktif ini langsung dari Cloud DB / Cache
+  let myK = (await FlokioDB.getKandangsByOwner(oid)) || [];
 
-  // 2. Jika belum ada kandang dengan owner_id spesifik, cek apakah ini owner pertama/legacy
-  if (myK.length === 0) {
-    const owners = (await FlokioDB.getSetting('owner_accounts_list')) || [];
-    const firstOwner = owners.length > 0 ? (owners[0].id || owners[0].user) : null;
-    if (firstOwner && firstOwner === oid) {
-      myK = allK.filter(k => !k.owner_id || k.owner_id === oid);
-      for (const k of myK) {
-        if (!k.owner_id) {
-          k.owner_id = oid;
-          await FlokioDB.saveKandang(k);
-        }
-      }
-    }
-  }
-
-  // 3. Jika Owner baru belum punya kandang sama sekali, buatkan otomatis Kandang 01 bersih khusus owner ini
+  // 2. Jika Owner baru belum punya kandang sama sekali, buatkan otomatis Kandang 01 bersih khusus owner ini
   if (myK.length === 0 && currentRole === 'owner') {
     const cleanK = {
       id: `k_${oid}_01`,
@@ -123,29 +107,12 @@ async function getOwnerKandangs() {
 
 async function getOwnerAnakKandangList() {
   const oid = getActiveOwnerId();
+  if (!oid) return [];
   const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
   if (!Array.isArray(allAK)) return [];
-  if (!oid) return allAK;
 
-  let myAK = allAK.filter(a => a.owner_id === oid);
-  // Fallback untuk akun anak kandang legacy jika ini owner pertama
-  if (myAK.length === 0) {
-    const owners = (await FlokioDB.getSetting('owner_accounts_list')) || [];
-    const firstOwner = owners.length > 0 ? (owners[0].id || owners[0].user) : null;
-    if (firstOwner && firstOwner === oid) {
-      myAK = allAK.filter(a => !a.owner_id || a.owner_id === oid);
-      let changed = false;
-      for (const a of myAK) {
-        if (!a.owner_id) {
-          a.owner_id = oid;
-          changed = true;
-        }
-      }
-      if (changed) await FlokioDB.saveSetting('anak_kandang_list', allAK);
-    }
-  }
-
-  return myAK;
+  // Isolasi ketat: hanya tampilkan anak kandang milik owner aktif ini
+  return allAK.filter(a => a && a.owner_id === oid);
 }
 
 // ================= SESI PENGGUNA (PERSISTENCE ANTI-LOGOUT REFRESH) =================
@@ -398,9 +365,9 @@ async function reloadAppData() {
   // 3. Sinkronkan dropdown kandang
   await renderKandangDropdowns();
 
-  // 4. Muat flok aktif untuk kandang milik owner ini
+  // 4. Muat flok aktif khusus untuk kandang & owner aktif ini
   if (activeKandangId) {
-    activeFlok = await FlokioDB.getActiveFlokByKandang(activeKandangId);
+    activeFlok = await FlokioDB.getActiveFlokByKandang(activeKandangId, getActiveOwnerId());
   } else {
     activeFlok = null;
   }
@@ -751,33 +718,31 @@ async function submitLogin(role) {
 
       // Temukan dan tautkan akun Owner pengelola anak kandang ini
       const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
-      let ownerOfAK = null;
-      if (matched.owner_id) {
-        ownerOfAK = ownersList.find(o => (o.id && o.id === matched.owner_id) || (o.user && o.user === matched.owner_id));
+      const ownerOfAK = matched.owner_id
+        ? ownersList.find(o => (o.id && o.id === matched.owner_id) || (o.user && o.user === matched.owner_id))
+        : null;
+
+      if (!ownerOfAK) {
+        alert('⛔ AKSES DITOLAK!\n\nAkun Owner yang mendaftarkan petugas ini tidak ditemukan atau sudah dihapus.');
+        return;
       }
-      if (!ownerOfAK && ownersList.length > 0) {
-        ownerOfAK = ownersList[0];
-        matched.owner_id = ownerOfAK.id || ownerOfAK.user;
-        const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
-        const akInList = allAK.find(a => a.id === matched.id || (a.wa && a.wa === matched.wa));
-        if (akInList) {
-          akInList.owner_id = matched.owner_id;
-          await FlokioDB.saveSetting('anak_kandang_list', allAK);
-        }
-      }
-      if (ownerOfAK) {
-        currentOwner = ownerOfAK;
-        await FlokioDB.saveSetting('owner_account', ownerOfAK);
+      if (ownerOfAK.aktif === false) {
+        alert('⛔ AKSES DITANGGUHKAN!\n\nAkun Owner pengelola sedang dinonaktifkan.');
+        return;
       }
 
-      currentPenjaga.kandang_id = kandangSelect;
+      currentOwner = ownerOfAK;
+      await FlokioDB.saveSetting('owner_account', ownerOfAK);
+
+      const targetKandang = matched.kandang_id || kandangSelect;
+      currentPenjaga.kandang_id = targetKandang;
       await FlokioDB.saveSetting('current_penjaga', currentPenjaga);
 
       saveSession('kandang', 'beranda');
       setRole('kandang');
 
       // Muat data kandang & flok khusus milik owner dari anak kandang ini
-      activeKandangId = kandangSelect;
+      activeKandangId = targetKandang;
       activeFlok = null;
       dailyLogs = [];
       await reloadAppData();
@@ -785,7 +750,7 @@ async function submitLogin(role) {
       navigateTo('beranda');
       showToast(`Login Berhasil! Selamat bertugas, ${matched.nama}.`);
     } else {
-      alert(`⛔ Login Anak Kandang Gagal!\n\nUser ID "${userInput}" atau PIN "${pin}" tidak cocok.\n\nAkun anak kandang HANYA DAPAT DIBUAT OLEH OWNER (maksimal 3 akun). Pastikan Owner Anda telah mendaftarkan User ID Anda.`);
+      alert(`⛔ Login Anak Kandang Gagal!\n\nUser ID "${userInput}" atau PIN "${pin}" tidak cocok.\n\nAkun anak kandang HANYA DAPAT DIBUAT OLEH OWNER di menu Akun. Pastikan Owner Anda telah mendaftarkan User ID Anda.`);
     }
   } else {
     const userInput = document.getElementById('loginOwnerUser')?.value.trim();
@@ -798,7 +763,7 @@ async function submitLogin(role) {
 
     const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
     if (!Array.isArray(ownersList) || ownersList.length === 0) {
-      alert('⛔ AKSES DITOLAK: Belum ada akun Owner di perangkat ini!\n\nKarena Flokio berjalan offline-first (database tersimpan di memori perangkat lokal), akun yang baru dibuat di laptop/perangkat lain perlu diaktifkan terlebih dahulu di perangkat ini:\n\n1. Buka Link Aktivasi dari Master Developer pada perangkat (tablet) ini,\n2. ATAU klik tombol "Aktivasi Akun di Perangkat Ini" di bawah form login dan tempelkan link/token aktivasi,\n3. ATAU buka Portal Master Developer (master.html) di perangkat ini untuk mendaftarkan akun.');
+      alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Owner yang terdaftar di Cloud Database.\n\nSilakan buat akun Owner terlebih dahulu melalui Portal Master Developer (master.html).');
       return;
     }
 
@@ -824,7 +789,7 @@ async function submitLogin(role) {
     });
 
     if (!matchedOwner) {
-      alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" belum terdaftar di perangkat ini.\n\nJika Anda baru membuat akun ini di laptop atau perangkat lain, silakan:\n1. Buka Link Aktivasi dari Master Developer pada perangkat (tablet) ini,\n2. ATAU klik tombol "Aktivasi Akun di Perangkat Ini" di bawah form login dan tempelkan token aktivasi,\n3. ATAU daftarkan akun di Portal Master (master.html) pada perangkat ini.`);
+      alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" tidak ditemukan di Cloud Database.\n\nPastikan ejaan User ID sudah benar dan akun sudah dibuat di Portal Master Developer (master.html).`);
       return;
     }
 
@@ -1040,15 +1005,15 @@ async function deleteOwnerAccountMaster(id) {
   const target = ownersList.find(o => o.id === id);
   if (!target) return;
 
-  const konfirm = confirm(`Apakah Anda yakin ingin menghapus akun Owner "${target.nama}"?\n\nSetelah dihapus, akun ini tidak akan bisa login ke Flokio lagi.`);
+  const konfirm = confirm(`Apakah Anda yakin ingin menghapus akun Owner "${target.nama}"?\n\n⚠️ Seluruh data kandang, flok, anak kandang, dan recording milik owner ini juga akan dihapus permanen.`);
   if (!konfirm) return;
 
-  ownersList = ownersList.filter(o => o.id !== id);
-  await FlokioDB.saveSetting('owner_accounts_list', ownersList);
+  // Hapus bersih di Supabase (ON DELETE CASCADE) & lokal IndexedDB
+  await FlokioDB.deleteOwner(id);
 
   await renderMasterDashboard();
   renderLoginQuickAccess();
-  showToast(`Akun Owner "${target.nama}" telah dihapus.`);
+  showToast(`Akun Owner "${target.nama}" & seluruh datanya telah dihapus bersih.`);
 }
 
 async function toggleOwnerStatusMaster(id) {
