@@ -867,11 +867,16 @@
               <p class="text-xs text-slate-500" id="akunRoleDesc">-</p>
             </div>
           </div>
-          <!-- Tombol Keluar / Ganti Akun di Menu Akun -->
-          <div class="text-right flex flex-col items-end gap-1">
-            <button onclick="handleLogout()" class="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl hover:bg-rose-100 transition-colors flex items-center gap-1">
-              🚪 <span>Ganti Akun</span>
-            </button>
+          <!-- Tombol Keluar / Ganti Akun & Ubah PIN di Menu Akun -->
+          <div class="text-right flex flex-col items-end gap-1.5">
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btnOwnerGantiPin" onclick="openModalGantiPinOwner()" class="hidden text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-xl hover:bg-amber-100 transition-colors flex items-center gap-1">
+                🔑 <span>Ubah PIN</span>
+              </button>
+              <button onclick="handleLogout()" class="text-xs font-bold text-rose-700 bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl hover:bg-rose-100 transition-colors flex items-center gap-1">
+                🚪 <span>Ganti Akun</span>
+              </button>
+            </div>
             <button type="button" id="btnAkunMasterPortal" onclick="openMasterAuthModal()" class="text-[10px] text-slate-400 hover:text-slate-800 underline">
               🛡️ Dashboard Master (Gua)
             </button>
@@ -1310,10 +1315,6 @@
           <span class="text-slate-500">Bobot Rata-rata:</span>
           <span class="font-bold text-slate-800" id="dispPanenJarangAvg">1.75 Kg / ekor</span>
         </div>
-        <div>
-          <label class="block font-semibold text-slate-700 mb-1">Nama Pembeli / Bakul</label>
-          <input type="text" id="inputPanenJarangBakul" value="CV Berkah Unggas" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800">
-        </div>
       </div>
 
       <!-- FORM PANEN TOTAL -->
@@ -1344,16 +1345,6 @@
         <div class="bg-slate-50 p-2 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
           <span class="text-slate-500">Bobot Rata-rata:</span>
           <span class="font-bold text-slate-800" id="dispPanenTotalAvg">2.10 Kg / ekor</span>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Harga Jual / Kg (Rp)</label>
-            <input type="number" id="inputPanenHargaKg" value="21500" step="500" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-bold text-slate-800">
-          </div>
-          <div>
-            <label class="block font-semibold text-slate-700 mb-1">Pembeli / Mitra</label>
-            <input type="text" id="inputPanenTotalBakul" value="PT Mitra Unggas Sejahtera" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800">
-          </div>
         </div>
       </div>
 
@@ -1483,6 +1474,73 @@
           Simpan Kandang
         </button>
         <button onclick="closeModalTambahKandang()" class="px-4 py-2.5 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl">
+          Batal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL EDIT KANDANG (NAMA & KAPASITAS) ================= -->
+  <div id="modalEditKandang" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden fade-in">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-4 space-y-3 shadow-xl">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <h3 class="text-sm font-bold text-slate-800">✏️ Edit Data Kandang</h3>
+        <button onclick="closeModalEditKandang()" class="text-slate-400 hover:text-slate-700 text-lg">×</button>
+      </div>
+      <input type="hidden" id="editKandangId" value="">
+      <div class="space-y-2.5 text-xs">
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Nama Gedung Kandang</label>
+          <input type="text" id="inputEditKandangName" placeholder="Contoh: Kandang 01" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 mb-1">Kapasitas Maksimal (Ekor)</label>
+          <input type="number" id="inputEditKandangKap" min="1" placeholder="5000" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-[#3B5166]">
+        </div>
+      </div>
+      <div class="flex gap-2 pt-2">
+        <button onclick="submitEditKandang()" class="flex-1 py-2.5 bg-[#3B5166] hover:bg-[#2C3E50] text-white font-bold text-xs rounded-xl transition-colors">
+          Simpan Perubahan
+        </button>
+        <button onclick="closeModalEditKandang()" class="px-4 py-2.5 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl">
+          Batal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL GANTI PIN OWNER MANDIRI ================= -->
+  <div id="modalGantiPinOwner" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden fade-in">
+    <div class="bg-white rounded-3xl max-w-sm w-full p-5 space-y-3.5 shadow-2xl border border-slate-100">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <div class="flex items-center gap-2">
+          <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-sm">🔑</span>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900">Ubah PIN Akses Owner</h3>
+            <p class="text-[10px] text-slate-500">Format PIN angka 4 - 6 digit</p>
+          </div>
+        </div>
+        <button onclick="closeModalGantiPinOwner()" class="text-slate-400 hover:text-slate-700 text-lg font-bold">×</button>
+      </div>
+      <div class="space-y-2.5 text-xs">
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">PIN Lama</label>
+          <input type="password" id="inputOwnerPinLama" inputmode="numeric" maxlength="6" placeholder="••••" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-center font-bold text-base tracking-[0.5em] text-slate-800 focus:outline-none focus:border-[#3B5166] tabular-nums">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">PIN Baru (4 - 6 Digit Angka)</label>
+          <input type="password" id="inputOwnerPinBaru" inputmode="numeric" maxlength="6" placeholder="••••" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-center font-bold text-base tracking-[0.5em] text-slate-800 focus:outline-none focus:border-[#3B5166] tabular-nums">
+        </div>
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">Konfirmasi PIN Baru</label>
+          <input type="password" id="inputOwnerPinKonfirm" inputmode="numeric" maxlength="6" placeholder="••••" class="w-full h-10 bg-slate-50 border border-slate-200 rounded-xl px-3 text-center font-bold text-base tracking-[0.5em] text-slate-800 focus:outline-none focus:border-[#3B5166] tabular-nums">
+        </div>
+      </div>
+      <div class="flex gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="submitGantiPinOwner()" class="flex-1 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors">
+          Simpan PIN Baru
+        </button>
+        <button type="button" onclick="closeModalGantiPinOwner()" class="px-4 py-2.5 bg-slate-100 text-slate-700 font-bold text-xs rounded-xl">
           Batal
         </button>
       </div>
@@ -1689,8 +1747,8 @@
     Aksi Berhasil
   </div>
 
-  <!-- Application Scripts (Bust Cache v28 - Full Multi-Tenant Isolation Audit Verified) -->
-  <script src="./js/db.js?v=28"></script>
-  <script src="./js/app.js?v=28"></script>
+  <!-- Application Scripts (Bust Cache v29 - Owner Ganti PIN, Edit Kandang, Clean Panen IP) -->
+  <script src="./js/db.js?v=29"></script>
+  <script src="./js/app.js?v=29"></script>
 </body>
 </html>

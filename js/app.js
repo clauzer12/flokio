@@ -1893,20 +1893,91 @@ async function renderAkunView() {
     if (targetLabel) targetLabel.innerText = 'Anak Kandang';
     if (cardManajemenAK) cardManajemenAK.classList.remove('hidden');
     if (btnEditOwner) btnEditOwner.classList.remove('hidden');
+    const btnGantiPin = document.getElementById('btnOwnerGantiPin');
+    if (btnGantiPin) btnGantiPin.classList.remove('hidden');
     await renderManajemenAnakKandang();
   } else {
     const tierBadgeEl = document.getElementById('akunTierBadge');
     if (tierBadgeEl) tierBadgeEl.classList.add('hidden');
+    const btnGantiPin = document.getElementById('btnOwnerGantiPin');
+    if (btnGantiPin) btnGantiPin.classList.add('hidden');
     if (avatar) avatar.innerText = currentPenjaga.nama.substring(0, 2).toUpperCase();
     if (nama) nama.innerText = currentPenjaga.nama;
     const kandangLabel = currentPenjaga.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01';
-    if (desc) desc.innerText = `Pekerja Lapangan ${kandangLabel} (WA: ${currentPenjaga.wa})`;
+    if (desc) desc.innerText = `Pekerja Lapangan ${kandangLabel} (ID: ${currentPenjaga.user || '-'})`;
     if (targetLabel) targetLabel.innerText = 'Owner';
     if (cardManajemenAK) cardManajemenAK.classList.add('hidden'); // Sembunyikan total dari anak kandang
     if (btnEditOwner) btnEditOwner.classList.add('hidden');
   }
 
   updateDeviceButtonsUI();
+}
+
+// ================= GANTI PIN OWNER MANDIRI (4-6 DIGIT ANGKA) =================
+function openModalGantiPinOwner() {
+  if (currentRole !== 'owner' || !currentOwner) {
+    alert('Fitur ini hanya tersedia untuk akun Owner.');
+    return;
+  }
+  if (document.getElementById('inputOwnerPinLama')) document.getElementById('inputOwnerPinLama').value = '';
+  if (document.getElementById('inputOwnerPinBaru')) document.getElementById('inputOwnerPinBaru').value = '';
+  if (document.getElementById('inputOwnerPinKonfirm')) document.getElementById('inputOwnerPinKonfirm').value = '';
+  const modal = document.getElementById('modalGantiPinOwner');
+  if (modal) modal.classList.remove('hidden');
+}
+
+function closeModalGantiPinOwner() {
+  const modal = document.getElementById('modalGantiPinOwner');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function submitGantiPinOwner() {
+  if (currentRole !== 'owner' || !currentOwner) return;
+
+  const pinLama = (document.getElementById('inputOwnerPinLama')?.value || '').trim();
+  const pinBaru = (document.getElementById('inputOwnerPinBaru')?.value || '').trim();
+  const pinKonfirm = (document.getElementById('inputOwnerPinKonfirm')?.value || '').trim();
+
+  if (!pinLama || !pinBaru || !pinKonfirm) {
+    alert('Harap lengkapi PIN Lama, PIN Baru, dan Konfirmasi PIN Baru!');
+    return;
+  }
+
+  // Ambil versi terbaru owner dari Cloud DB untuk validasi PIN lama
+  const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+  const latestOwner = ownersList.find(o => o.id === currentOwner.id) || currentOwner;
+
+  if (pinLama !== String(latestOwner.pin || '')) {
+    alert('❌ PIN Lama yang Anda masukkan salah!');
+    return;
+  }
+
+  if (!/^\d{4,6}$/.test(pinBaru)) {
+    alert('PIN Baru harus berupa 4 sampai 6 digit ANGKA (contoh: 1234 atau 123456)!');
+    return;
+  }
+
+  if (pinBaru !== pinKonfirm) {
+    alert('Konfirmasi PIN Baru tidak cocok! Harap ketik ulang dengan sama.');
+    return;
+  }
+
+  if (pinBaru === pinLama) {
+    alert('PIN Baru tidak boleh sama dengan PIN Lama.');
+    return;
+  }
+
+  const updatedOwner = { ...latestOwner, pin: pinBaru };
+  const res = await FlokioDB.saveOwner(updatedOwner);
+  if (!res || !res.ok) {
+    alert('⚠️ Gagal menyimpan PIN baru ke Cloud Database. Periksa koneksi internet Anda lalu coba lagi.');
+    return;
+  }
+
+  currentOwner = updatedOwner;
+  await FlokioDB.saveSetting('owner_account', updatedOwner);
+  closeModalGantiPinOwner();
+  showToast('🔑 PIN Owner berhasil diubah & tersimpan ke Cloud!');
 }
 
 // ================= FORM CONTROLLER & UMUR NAVIGATION =================
@@ -3085,7 +3156,6 @@ async function submitPanen() {
     const umur = parseInt(document.getElementById('inputPanenJarangUmur').value) || 28;
     const ekor = parseInt(document.getElementById('inputPanenJarangEkor').value) || 0;
     const totalKg = parseFloat(document.getElementById('inputPanenJarangKg').value) || 0;
-    const bakul = document.getElementById('inputPanenJarangBakul').value.trim() || 'Bakul Ayam';
 
     if (ekor <= 0 || totalKg <= 0) {
       alert('Masukkan jumlah ekor dan total tonase panen dengan benar!');
@@ -3099,7 +3169,6 @@ async function submitPanen() {
       ekor: ekor,
       total_kg: totalKg,
       avg_kg: (totalKg / ekor).toFixed(2),
-      bakul: bakul,
       waktu_input: new Date().toISOString()
     });
 
@@ -3113,8 +3182,6 @@ async function submitPanen() {
     const umurTotal = parseInt(document.getElementById('inputPanenTotalUmur').value) || 34;
     const ekorTotal = parseInt(document.getElementById('inputPanenTotalEkor').value) || 0;
     const kgTotal = parseFloat(document.getElementById('inputPanenTotalKg').value) || 0;
-    const hargaKg = parseFloat(document.getElementById('inputPanenHargaKg').value) || 0;
-    const bakulTotal = document.getElementById('inputPanenTotalBakul').value.trim() || 'Mitra Panen';
 
     if (ekorTotal <= 0 || kgTotal <= 0) {
       alert('Masukkan ekor dan tonase panen total dengan benar!');
@@ -3165,8 +3232,6 @@ async function submitPanen() {
       umur_panen: umurTotal,
       ekor_panen: ekorTotal,
       total_kg: kgTotal,
-      harga_kg: hargaKg,
-      bakul: bakulTotal,
       populasi_awal: populasiAwal,
       total_ekor_semua: totalEkorTerpanen,
       total_tonase_semua: totalTonaseKg,
@@ -3227,9 +3292,8 @@ Tanggal Panen    : ${formatIndoDate(res.tanggal)}
 • Total Ekor Terpanen  : *${res.total_ekor_semua.toLocaleString('id-ID')} ekor*
 • Total Tonase Panen   : *${Number(res.total_tonase_semua).toLocaleString('id-ID')} kg*
 • Total Konsumsi Pakan : *${Number(res.total_pakan_kg).toLocaleString('id-ID')} kg*
-• Pembeli / Mitra      : ${res.bakul}
 ------------------------------------------------
-_Flokio Smart Broiler Ledger — Kandang 01 Masuk Masa Sanitasi_`;
+_Flokio Smart Broiler Ledger — Kandang Masuk Masa Sanitasi_`;
 
   document.getElementById('modalHasilPanen').classList.remove('hidden');
 }
@@ -3318,6 +3382,63 @@ async function submitTambahKandang() {
   showToast(`Kandang "${name}" Berhasil Ditambahkan!`);
 }
 
+async function openModalEditKandang(id) {
+  if (currentRole !== 'owner') {
+    alert('Hanya Owner yang dapat mengedit data kandang.');
+    return;
+  }
+  const k = await FlokioDB.getKandang(id);
+  const oid = getActiveOwnerId();
+  if (!k || (k.owner_id && oid && k.owner_id !== oid)) {
+    alert('Data kandang tidak ditemukan atau bukan milik akun Anda.');
+    return;
+  }
+  const idEl = document.getElementById('editKandangId');
+  const nameEl = document.getElementById('inputEditKandangName');
+  const kapEl = document.getElementById('inputEditKandangKap');
+  if (idEl) idEl.value = k.id;
+  if (nameEl) nameEl.value = k.nama || '';
+  if (kapEl) kapEl.value = k.kapasitas || 5000;
+  document.getElementById('modalEditKandang')?.classList.remove('hidden');
+}
+
+function closeModalEditKandang() {
+  document.getElementById('modalEditKandang')?.classList.add('hidden');
+}
+
+async function submitEditKandang() {
+  if (currentRole !== 'owner') return;
+  const id = (document.getElementById('editKandangId')?.value || '').trim();
+  const name = (document.getElementById('inputEditKandangName')?.value || '').trim();
+  const kap = parseInt(document.getElementById('inputEditKandangKap')?.value) || 0;
+
+  if (!id || !name) {
+    alert('Nama gedung kandang tidak boleh kosong!');
+    return;
+  }
+  if (kap <= 0) {
+    alert('Kapasitas kandang harus lebih dari 0 ekor!');
+    return;
+  }
+
+  const k = await FlokioDB.getKandang(id);
+  const oid = getActiveOwnerId();
+  if (!k || (k.owner_id && oid && k.owner_id !== oid)) {
+    alert('Akses ditolak: Kandang ini bukan milik akun Anda.');
+    return;
+  }
+
+  k.nama = name;
+  k.kapasitas = kap;
+  await FlokioDB.saveKandang(k);
+
+  closeModalEditKandang();
+  await renderKandangScreen();
+  await renderKandangDropdowns();
+  renderAllViews();
+  showToast(`✅ Kandang "${name}" (${kap.toLocaleString('id-ID')} ekor) berhasil diperbarui!`);
+}
+
 async function hapusKandang(id) {
   const k = await FlokioDB.getKandang(id);
   const name = k ? k.nama : 'Kandang';
@@ -3393,9 +3514,12 @@ async function renderKandangScreen() {
             </div>
             <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(k.tipe || 'Closed House')} • Kapasitas: ${Number(k.kapasitas || 5000).toLocaleString('id-ID')} ekor</p>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <span class="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">Hari ke-${umur}</span>
-            <button onclick="hapusKandang('${escapeHtml(k.id)}')" class="text-rose-500 hover:text-rose-700 p-1 text-xs hover:bg-rose-50 rounded-lg transition-colors" title="Hapus gedung kandang ini">🗑️</button>
+            ${currentRole === 'owner' ? `
+              <button onclick="openModalEditKandang('${escapeHtml(k.id)}')" class="text-sky-600 hover:text-sky-800 p-1 text-xs hover:bg-sky-50 rounded-lg transition-colors" title="Edit nama & kapasitas kandang">✏️</button>
+              <button onclick="hapusKandang('${escapeHtml(k.id)}')" class="text-rose-500 hover:text-rose-700 p-1 text-xs hover:bg-rose-50 rounded-lg transition-colors" title="Hapus gedung kandang ini">🗑️</button>
+            ` : ''}
           </div>
         </div>
 
