@@ -138,7 +138,7 @@
               Khusus Gua
             </span>
             <span class="text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full">
-              ☁️ Cloud Supabase Aktif (v24)
+              ☁️ Cloud Supabase Aktif (v25)
             </span>
           </div>
           <p class="text-xs text-slate-400">
@@ -405,7 +405,7 @@
   <!-- ========================================================================= -->
   <!-- 4. LOGIC ENGINE & SCRIPT                                                  -->
   <!-- ========================================================================= -->
-  <script src="js/db.js?v=24"></script>
+  <script src="js/db.js?v=25"></script>
   <script>
     // State
     let isMasterUnlocked = false;
@@ -426,7 +426,7 @@
 
     async function initMasterDB() {
       try {
-        await FlokioDB.openDB();
+        await FlokioDB.open();
         // Ambil passcode master
         const savedPass = await FlokioDB.getSetting('master_passcode');
         if (savedPass) {
@@ -436,14 +436,20 @@
           await FlokioDB.saveSetting('master_passcode', masterPasscode);
         }
 
-        // Ambil list owner
+        // Ambil list owner dari Cloud Supabase
         let list = await FlokioDB.getSetting('owner_accounts_list');
-        if (Array.isArray(list)) {
-          // Bersihkan akun dummy warisan jika ada
+        if (Array.isArray(list) && list.length > 0) {
           ownerAccountsList = list.filter(o => o && o.nama && o.wa);
         } else {
-          ownerAccountsList = [];
-          await FlokioDB.saveSetting('owner_accounts_list', ownerAccountsList);
+          // Jika Cloud masih kosong tapi localStorage punya akun lama, otomatis upload ke Cloud!
+          let lsList = [];
+          try { lsList = JSON.parse(localStorage.getItem('flokio_owner_accounts') || '[]'); } catch (_) {}
+          if (Array.isArray(lsList) && lsList.length > 0) {
+            ownerAccountsList = lsList.filter(o => o && o.nama && o.wa);
+            await saveOwnerAccounts();
+          } else {
+            ownerAccountsList = [];
+          }
         }
       } catch (err) {
         console.warn('[Master] Gagal konek IndexedDB, fallback ke localStorage:', err);

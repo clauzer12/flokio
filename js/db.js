@@ -157,7 +157,7 @@ async function migrateLocalToCloudIfNeeded(db) {
   if (migrationChecked) return;
   migrationChecked = true;
 
-  const MIGRATION_FLAG = 'flokio_supabase_migrated_v1';
+  const MIGRATION_FLAG = 'flokio_supabase_migrated_v2';
   try {
     if (localStorage.getItem(MIGRATION_FLAG) === 'true') return;
   } catch (_) {}
@@ -388,6 +388,7 @@ async function syncArrayToCloudTable(table, items, mapRowFn) {
 // ================= EXPORT API DATABASE (CLOUD-FIRST + OFFLINE CACHE) =================
 window.FlokioDB = {
   open: openDB,
+  openDB: openDB,
   isCloudOnline: () => cloudOnlineStatus,
 
   // ---------- CATATAN HARIAN (DAILY LOGS) ----------
