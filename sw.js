@@ -1,5 +1,5 @@
-// Flokio PWA Service Worker - Network-First with Offline Cache Fallback (v33)
-const CACHE_NAME = 'flokio-cache-v33';
+// Flokio PWA Service Worker - Network-First with Offline Cache Fallback (v34)
+const CACHE_NAME = 'flokio-cache-v34';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -7,9 +7,9 @@ const ASSETS_TO_CACHE = [
   './manifest.json',
   './css/style.css',
   './js/app.js',
-  './js/app.js?v=33',
+  './js/app.js?v=34',
   './js/db.js',
-  './js/db.js?v=33',
+  './js/db.js?v=34',
   './assets/icons/flokio_mascot.jpg'
 ];
 

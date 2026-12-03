@@ -18,6 +18,90 @@ let dbInstance = null;
 let cloudOnlineStatus = true;
 let migrationChecked = false;
 
+// ================= ANTREAN SINKRONISASI OFFLINE (ANTI-HILANG DATA SAAT SINYAL DROP) =================
+const PENDING_SYNC_KEY = 'flokio_pending_sync_v1';
+let isFlushingSync = false;
+
+function loadPendingSyncQueue() {
+  try {
+    const raw = localStorage.getItem(PENDING_SYNC_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function savePendingSyncQueue(queue) {
+  try {
+    localStorage.setItem(PENDING_SYNC_KEY, JSON.stringify(queue || []));
+  } catch (_) {}
+}
+
+function enqueuePendingSync(item) {
+  const queue = loadPendingSyncQueue();
+  // Deduplikasi: jika ada operasi untuk ID/filter yang sama, timpa dengan versi terbaru
+  const itemKey = item.op === 'upsert'
+    ? `u|${item.table}|${item.payload?.id || item.payload?.key || ''}`
+    : `d|${item.table}|${item.filterQuery || ''}`;
+  const filtered = queue.filter(q => {
+    const qKey = q.op === 'upsert'
+      ? `u|${q.table}|${q.payload?.id || q.payload?.key || ''}`
+      : `d|${q.table}|${q.filterQuery || ''}`;
+    return qKey !== itemKey;
+  });
+  filtered.push({ ...item, ts: Date.now() });
+  savePendingSyncQueue(filtered);
+}
+
+async function flushPendingSync() {
+  if (isFlushingSync) return 0;
+  const queue = loadPendingSyncQueue();
+  if (queue.length === 0) return 0;
+
+  isFlushingSync = true;
+  let flushed = 0;
+  const remaining = [];
+
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    let res = null;
+    if (item.op === 'upsert') {
+      res = await sbFetch(item.table, {
+        method: 'POST',
+        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([item.payload])
+      });
+    } else if (item.op === 'delete') {
+      res = await sbFetch(`${item.table}?${item.filterQuery}`, {
+        method: 'DELETE',
+        headers: { 'Prefer': 'return=minimal' }
+      });
+    }
+
+    if (res && res.ok) {
+      flushed++;
+      invalidateCloudCache(item.table);
+    } else if (res && res.status >= 400 && res.status < 500) {
+      // Error validasi permanen (jangan menyumbat antrean)
+      console.warn('[SyncQueue] Drop invalid queued op:', item, res.error);
+    } else {
+      remaining.push(...queue.slice(i));
+      break;
+    }
+  }
+
+  savePendingSyncQueue(remaining);
+  isFlushingSync = false;
+  return flushed;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    flushPendingSync().catch(() => {});
+  });
+}
+
 // ================= IN-MEMORY SMART CACHE & DEDUP (BIAR UI NGEBUT <50ms) =================
 const SB_CACHE_TTL_MS = 15000; // 15 detik cache RAM, otomatis di-reset setiap ada simpan/hapus
 const sbMemCache = new Map();
@@ -171,6 +255,7 @@ function openDB() {
     request.onsuccess = (event) => {
       dbInstance = event.target.result;
       seedInitialData(dbInstance)
+        .then(() => flushPendingSync().catch(() => {}))
         .then(() => migrateLocalToCloudIfNeeded(dbInstance))
         .then(() => resolve(dbInstance));
     };
@@ -226,7 +311,7 @@ async function migrateLocalToCloudIfNeeded(db) {
 
   try {
     // Pastikan online sebelum migrasi
-    const cloudOwnersRes = await sbSelect('flokio_owners', 'select=id');
+    const cloudOwnersRes = await sbSelect('flokio_owners', 'select=id,user_id', true);
     if (cloudOwnersRes === null) return; // Sedang offline, coba lagi saat online
 
     const owRec = await getRecord(db, 'settings', 'owner_accounts_list');
@@ -246,16 +331,23 @@ async function migrateLocalToCloudIfNeeded(db) {
     console.log(`[FlokioMigration] Menemukan ${localOwners.length} akun Owner lokal di perangkat ini. Menggabungkan (merge) ke Supabase Cloud...`);
 
     const existingCloudOwnerIds = new Set(cloudOwnersRes.map(r => r.id));
+    const existingCloudUserIds = new Set(cloudOwnersRes.map(r => (r.user_id || '').trim().toLowerCase()).filter(Boolean));
     const validOwnerIds = new Set(existingCloudOwnerIds);
     const ownerRows = [];
     for (const o of localOwners) {
       if (!o || !o.nama) continue;
       if (!o.id) o.id = 'owner_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      const uLower = (o.user || '').trim().toLowerCase();
+      // Cegah duplikasi User ID saat migrasi dari perangkat kedua
+      if (existingCloudUserIds.has(uLower) && !existingCloudOwnerIds.has(o.id)) {
+        continue;
+      }
       validOwnerIds.add(o.id);
       if (!existingCloudOwnerIds.has(o.id)) {
+        existingCloudUserIds.add(uLower);
         ownerRows.push({
           id: o.id,
-          user_id: (o.user || '').toLowerCase(),
+          user_id: uLower,
           wa: o.wa || '',
           data: o,
           updated_at: new Date().toISOString()
@@ -443,24 +535,40 @@ window.FlokioDB = {
   openDB: openDB,
   isCloudOnline: () => cloudOnlineStatus,
   clearCache: () => invalidateCloudCache(),
+  getPendingSyncCount: () => loadPendingSyncQueue().length,
+  flushPendingSync: flushPendingSync,
 
   // ---------- CATATAN HARIAN (DAILY LOGS) ----------
   saveDailyLog: async (log) => {
     const db = await openDB();
+    // Cegah ConstraintError pada unique index [flok_id, umur_hari] jika ada ID lama berbeda
+    const localLogs = await getAllRecords(db, 'catatan_harian');
+    for (const old of localLogs) {
+      if (old.flok_id === log.flok_id && Number(old.umur_hari) === Number(log.umur_hari) && old.id !== log.id) {
+        await deleteRecord(db, 'catatan_harian', old.id);
+      }
+    }
     await putRecord(db, 'catatan_harian', log);
-    await sbUpsert('flokio_catatan_harian', {
+
+    const row = {
       id: log.id,
       flok_id: log.flok_id,
       umur_hari: Number(log.umur_hari) || 0,
       data: log,
       updated_at: new Date().toISOString()
-    });
-    return log.id;
+    };
+    const res = await sbUpsert('flokio_catatan_harian', row);
+    if (!res || !res.ok) {
+      enqueuePendingSync({ op: 'upsert', table: 'flokio_catatan_harian', payload: row });
+      return { ok: true, id: log.id, cloudSynced: false };
+    }
+    return { ok: true, id: log.id, cloudSynced: true };
   },
 
   getDailyLogsByFlok: async (flokId) => {
     const db = await openDB();
     if (!flokId) return [];
+    if (loadPendingSyncQueue().length > 0) await flushPendingSync();
     const cloudRows = await sbSelect('flokio_catatan_harian', `flok_id=eq.${encodeURIComponent(flokId)}&order=umur_hari.asc`);
     if (cloudRows !== null) {
       const logs = cloudRows.map(r => r.data).filter(Boolean).sort((a, b) => a.umur_hari - b.umur_hari);
@@ -479,7 +587,9 @@ window.FlokioDB = {
   deleteDailyLog: async (logId) => {
     const db = await openDB();
     await deleteRecord(db, 'catatan_harian', logId);
-    await sbDelete('flokio_catatan_harian', `id=eq.${encodeURIComponent(logId)}`);
+    const fq = `id=eq.${encodeURIComponent(logId)}`;
+    const res = await sbDelete('flokio_catatan_harian', fq);
+    if (!res || !res.ok) enqueuePendingSync({ op: 'delete', table: 'flokio_catatan_harian', filterQuery: fq });
     return true;
   },
 
@@ -489,7 +599,9 @@ window.FlokioDB = {
     for (const item of all.filter(x => x.flok_id === flokId)) {
       await deleteRecord(db, 'catatan_harian', item.id);
     }
-    await sbDelete('flokio_catatan_harian', `flok_id=eq.${encodeURIComponent(flokId)}`);
+    const fq = `flok_id=eq.${encodeURIComponent(flokId)}`;
+    const res = await sbDelete('flokio_catatan_harian', fq);
+    if (!res || !res.ok) enqueuePendingSync({ op: 'delete', table: 'flokio_catatan_harian', filterQuery: fq });
     return true;
   },
 
@@ -497,14 +609,19 @@ window.FlokioDB = {
   saveFlok: async (flok) => {
     const db = await openDB();
     await putRecord(db, 'flok', flok);
-    await sbUpsert('flokio_flok', {
+    const row = {
       id: flok.id,
       kandang_id: flok.kandang_id,
       owner_id: flok.owner_id || null,
       data: flok,
       updated_at: new Date().toISOString()
-    });
-    return flok.id;
+    };
+    const res = await sbUpsert('flokio_flok', row);
+    if (!res || !res.ok) {
+      enqueuePendingSync({ op: 'upsert', table: 'flokio_flok', payload: row });
+      return { ok: true, id: flok.id, cloudSynced: false };
+    }
+    return { ok: true, id: flok.id, cloudSynced: true };
   },
 
   getFlok: async (id) => {
@@ -535,6 +652,7 @@ window.FlokioDB = {
   getFloksByKandang: async (kandangId, ownerId = null) => {
     if (!kandangId) return [];
     const db = await openDB();
+    if (loadPendingSyncQueue().length > 0) await flushPendingSync();
     let q = `kandang_id=eq.${encodeURIComponent(kandangId)}`;
     if (ownerId) q += `&owner_id=eq.${encodeURIComponent(ownerId)}`;
 
@@ -580,13 +698,18 @@ window.FlokioDB = {
   saveKandang: async (kandang) => {
     const db = await openDB();
     await putRecord(db, 'kandang', kandang);
-    await sbUpsert('flokio_kandang', {
+    const row = {
       id: kandang.id,
       owner_id: kandang.owner_id || null,
       data: kandang,
       updated_at: new Date().toISOString()
-    });
-    return kandang.id;
+    };
+    const res = await sbUpsert('flokio_kandang', row);
+    if (!res || !res.ok) {
+      enqueuePendingSync({ op: 'upsert', table: 'flokio_kandang', payload: row });
+      return { ok: true, id: kandang.id, cloudSynced: false };
+    }
+    return { ok: true, id: kandang.id, cloudSynced: true };
   },
 
   getKandang: async (id) => {
@@ -617,6 +740,7 @@ window.FlokioDB = {
   getKandangsByOwner: async (ownerId) => {
     const db = await openDB();
     if (!ownerId) return window.FlokioDB.getAllKandang();
+    if (loadPendingSyncQueue().length > 0) await flushPendingSync();
 
     const cloudRows = await sbSelect('flokio_kandang', `owner_id=eq.${encodeURIComponent(ownerId)}`);
     if (cloudRows !== null) {
@@ -891,40 +1015,60 @@ window.FlokioDB = {
     }
   },
 
-  // ---------- EKSPOR & IMPOR CADANGAN ----------
-  exportAllData: async () => {
+  // ---------- EKSPOR & IMPOR CADANGAN (TERISOLASI KETAT PER OWNER) ----------
+  exportAllData: async (ownerId = null) => {
     const db = await openDB();
+    let kandangs = [];
+    let floks = [];
+    let logs = [];
+
+    if (ownerId) {
+      kandangs = await window.FlokioDB.getKandangsByOwner(ownerId);
+      const flokNested = await Promise.all(kandangs.map(k => window.FlokioDB.getFloksByKandang(k.id, ownerId)));
+      floks = flokNested.flat();
+      const logNested = await Promise.all(floks.map(f => window.FlokioDB.getDailyLogsByFlok(f.id)));
+      logs = logNested.flat();
+    } else {
+      kandangs = await window.FlokioDB.getAllKandang();
+      floks = await window.FlokioDB.getAllFloks();
+      logs = await getAllRecords(db, 'catatan_harian');
+    }
+
     const payload = {
       app: 'Flokio Broiler App',
       version: DB_VERSION,
+      owner_id: ownerId || null,
       timestamp: new Date().toISOString(),
-      kandang: await window.FlokioDB.getAllKandang(),
-      flok: await window.FlokioDB.getAllFloks(),
-      catatan_harian: await getAllRecords(db, 'catatan_harian'),
-      settings: await getAllRecords(db, 'settings')
+      kandang: kandangs,
+      flok: floks,
+      catatan_harian: logs
     };
     return JSON.stringify(payload, null, 2);
   },
 
-  importAllData: async (jsonString) => {
-    const db = await openDB();
+  importAllData: async (jsonString, ownerId = null) => {
     const data = JSON.parse(jsonString);
+    if (!data || typeof data !== 'object') throw new Error('Invalid JSON');
 
     if (Array.isArray(data.kandang)) {
-      await clearStore(db, 'kandang');
-      for (const k of data.kandang) await window.FlokioDB.saveKandang(k);
+      for (const k of data.kandang) {
+        if (!k || !k.id) continue;
+        if (ownerId) k.owner_id = ownerId;
+        await window.FlokioDB.saveKandang(k);
+      }
     }
     if (Array.isArray(data.flok)) {
-      await clearStore(db, 'flok');
-      for (const f of data.flok) await window.FlokioDB.saveFlok(f);
+      for (const f of data.flok) {
+        if (!f || !f.id) continue;
+        if (ownerId) f.owner_id = ownerId;
+        await window.FlokioDB.saveFlok(f);
+      }
     }
     if (Array.isArray(data.catatan_harian)) {
-      await clearStore(db, 'catatan_harian');
-      for (const c of data.catatan_harian) await window.FlokioDB.saveDailyLog(c);
-    }
-    if (Array.isArray(data.settings)) {
-      await clearStore(db, 'settings');
-      for (const s of data.settings) await putRecord(db, 'settings', s);
+      for (const c of data.catatan_harian) {
+        if (!c || !c.id) continue;
+        await window.FlokioDB.saveDailyLog(c);
+      }
     }
     return true;
   }

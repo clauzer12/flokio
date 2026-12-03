@@ -21,6 +21,22 @@ let currentWeekTab = 2;          // Default Minggu 2 (H8-14)
 let pakanUnit = 'kg';            // 'kg' | 'sak'
 let panenMode = 'jarang';        // 'jarang' | 'total'
 let lastHarvestReportText = '';
+let isSavingLog = false;
+
+function setBtnLoading(btnId, isLoading, loadingText = '⏳ Memproses...') {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  if (isLoading) {
+    if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.classList.add('opacity-70', 'cursor-wait');
+    btn.innerText = loadingText;
+  } else {
+    btn.disabled = false;
+    btn.classList.remove('opacity-70', 'cursor-wait');
+    if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+  }
+}
 
 let currentPenjaga = {
   nama: 'Petugas Kandang',
@@ -618,7 +634,6 @@ function navigateTo(screenName) {
   } else if (screenName === 'kandang') {
     document.getElementById('screenKandang').classList.remove('hidden');
     renderKandangScreen();
-    renderAllViews();
   } else if (screenName === 'rekap') {
     // ROUTE GUARD: Lembar Rekap Fisik eksklusif untuk Owner
     if (currentRole === 'kandang') {
@@ -861,80 +876,89 @@ async function submitLogin(role) {
       return;
     }
 
-    const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
-    if (!Array.isArray(list) || list.length === 0) {
-      if (FlokioDB.isCloudOnline && !FlokioDB.isCloudOnline()) {
-        alert('⚠️ KONEKSI INTERNET TERPUTUS!\n\nTidak dapat terhubung ke Cloud Database. Pastikan HP Anda memiliki sinyal internet lalu coba login lagi.');
+    setBtnLoading('btnLoginKandang', true, '⏳ Memeriksa Akun...');
+    try {
+      if (FlokioDB.clearCache) FlokioDB.clearCache();
+      if (FlokioDB.flushPendingSync) await FlokioDB.flushPendingSync();
+      const list = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+      if (!Array.isArray(list) || list.length === 0) {
+        if (FlokioDB.isCloudOnline && !FlokioDB.isCloudOnline()) {
+          alert('⚠️ KONEKSI INTERNET TERPUTUS!\n\nTidak dapat terhubung ke Cloud Database. Pastikan HP Anda memiliki sinyal internet lalu coba login lagi.');
+        } else {
+          alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Anak Kandang yang terdaftar di Cloud Database.\n\nSilakan minta Owner Anda untuk mendaftarkan User ID Anda di menu Akun.');
+        }
+        return;
+      }
+
+      const cleanInput = userInput.toLowerCase();
+      const cleanDigits = userInput.replace(/\D/g, '');
+
+      // 1. Prioritaskan pencocokan User ID unik + PIN
+      let matched = list.find(a =>
+        a && a.aktif !== false && a.pin === pin &&
+        a.user && a.user.trim().toLowerCase() === cleanInput
+      );
+
+      // 2. Fallback: Nama atau No. WA + PIN
+      if (!matched) {
+        matched = list.find(a => {
+          if (!a || a.aktif === false || a.pin !== pin) return false;
+          const namaMatch = (a.nama && a.nama.replace(/\s+/g, '').toLowerCase() === cleanInput) ||
+                            (a.nama && a.nama.trim().toLowerCase() === cleanInput);
+          const cleanDB = (a.wa || '').replace(/\D/g, '');
+          const waMatch = (cleanDigits.length >= 8 && cleanDB.length >= 8 && (
+            cleanDB === cleanDigits ||
+            cleanDB.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
+            cleanDB.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
+          )) || (a.wa && a.wa.trim() === userInput);
+          return namaMatch || waMatch;
+        });
+      }
+
+      if (matched) {
+        currentPenjaga = matched;
+
+        // Temukan dan tautkan akun Owner pengelola anak kandang ini
+        const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+        const ownerOfAK = matched.owner_id
+          ? ownersList.find(o => (o.id && o.id === matched.owner_id) || (o.user && o.user === matched.owner_id))
+          : null;
+
+        if (!ownerOfAK) {
+          currentPenjaga = null;
+          alert('⛔ AKSES DITOLAK!\n\nAkun Owner yang mendaftarkan petugas ini tidak ditemukan atau sudah dihapus.');
+          return;
+        }
+        if (ownerOfAK.aktif === false) {
+          currentPenjaga = null;
+          alert('⛔ AKSES DITANGGUHKAN!\n\nAkun Owner pengelola sedang dinonaktifkan.');
+          return;
+        }
+
+        currentOwner = ownerOfAK;
+        await FlokioDB.saveSetting('owner_account', ownerOfAK);
+
+        // Otomatis arahkan ke kandang penugasan yang sudah ditentukan Owner
+        const targetKandang = matched.kandang_id || null;
+        currentPenjaga.kandang_id = targetKandang;
+        await FlokioDB.saveSetting('current_penjaga', currentPenjaga);
+
+        saveSession('kandang', 'beranda');
+        setRole('kandang');
+
+        // Muat data kandang & flok khusus milik owner dari anak kandang ini
+        activeKandangId = targetKandang;
+        activeFlok = null;
+        dailyLogs = [];
+        await reloadAppData();
+
+        navigateTo('beranda');
+        showToast(`Login Berhasil! Selamat bertugas, ${matched.nama}.`);
       } else {
-        alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Anak Kandang yang terdaftar di Cloud Database.\n\nSilakan minta Owner Anda untuk mendaftarkan User ID Anda di menu Akun.');
+        alert(`⛔ Login Anak Kandang Gagal!\n\nUser ID "${userInput}" atau PIN "${pin}" tidak cocok.\n\nAkun anak kandang HANYA DAPAT DIBUAT OLEH OWNER di menu Akun. Pastikan Owner Anda telah mendaftarkan User ID Anda.`);
       }
-      return;
-    }
-
-    const cleanInput = userInput.toLowerCase();
-    const cleanDigits = userInput.replace(/\D/g, '');
-
-    // 1. Prioritaskan pencocokan User ID unik + PIN
-    let matched = list.find(a =>
-      a && a.aktif !== false && a.pin === pin &&
-      a.user && a.user.trim().toLowerCase() === cleanInput
-    );
-
-    // 2. Fallback: Nama atau No. WA + PIN
-    if (!matched) {
-      matched = list.find(a => {
-        if (!a || a.aktif === false || a.pin !== pin) return false;
-        const namaMatch = (a.nama && a.nama.replace(/\s+/g, '').toLowerCase() === cleanInput) ||
-                          (a.nama && a.nama.trim().toLowerCase() === cleanInput);
-        const cleanDB = (a.wa || '').replace(/\D/g, '');
-        const waMatch = (cleanDigits.length >= 8 && cleanDB.length >= 8 && (
-          cleanDB === cleanDigits ||
-          cleanDB.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
-          cleanDB.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
-        )) || (a.wa && a.wa.trim() === userInput);
-        return namaMatch || waMatch;
-      });
-    }
-
-    if (matched) {
-      currentPenjaga = matched;
-
-      // Temukan dan tautkan akun Owner pengelola anak kandang ini
-      const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
-      const ownerOfAK = matched.owner_id
-        ? ownersList.find(o => (o.id && o.id === matched.owner_id) || (o.user && o.user === matched.owner_id))
-        : null;
-
-      if (!ownerOfAK) {
-        alert('⛔ AKSES DITOLAK!\n\nAkun Owner yang mendaftarkan petugas ini tidak ditemukan atau sudah dihapus.');
-        return;
-      }
-      if (ownerOfAK.aktif === false) {
-        alert('⛔ AKSES DITANGGUHKAN!\n\nAkun Owner pengelola sedang dinonaktifkan.');
-        return;
-      }
-
-      currentOwner = ownerOfAK;
-      await FlokioDB.saveSetting('owner_account', ownerOfAK);
-
-      // Otomatis arahkan ke kandang penugasan yang sudah ditentukan Owner
-      const targetKandang = matched.kandang_id || null;
-      currentPenjaga.kandang_id = targetKandang;
-      await FlokioDB.saveSetting('current_penjaga', currentPenjaga);
-
-      saveSession('kandang', 'beranda');
-      setRole('kandang');
-
-      // Muat data kandang & flok khusus milik owner dari anak kandang ini
-      activeKandangId = targetKandang;
-      activeFlok = null;
-      dailyLogs = [];
-      await reloadAppData();
-
-      navigateTo('beranda');
-      showToast(`Login Berhasil! Selamat bertugas, ${matched.nama}.`);
-    } else {
-      alert(`⛔ Login Anak Kandang Gagal!\n\nUser ID "${userInput}" atau PIN "${pin}" tidak cocok.\n\nAkun anak kandang HANYA DAPAT DIBUAT OLEH OWNER di menu Akun. Pastikan Owner Anda telah mendaftarkan User ID Anda.`);
+    } finally {
+      setBtnLoading('btnLoginKandang', false);
     }
   } else {
     const userInput = document.getElementById('loginOwnerUser')?.value.trim();
@@ -945,73 +969,86 @@ async function submitLogin(role) {
       return;
     }
 
-    const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
-    if (!Array.isArray(ownersList) || ownersList.length === 0) {
-      if (FlokioDB.isCloudOnline && !FlokioDB.isCloudOnline()) {
-        alert('⚠️ KONEKSI INTERNET TERPUTUS!\n\nTidak dapat terhubung ke Cloud Database. Pastikan HP/perangkat Anda memiliki koneksi internet lalu coba login lagi.');
-      } else {
-        alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Owner yang terdaftar di Cloud Database.\n\nSilakan buat akun Owner terlebih dahulu melalui Portal Master Developer (master.html).');
+    setBtnLoading('btnLoginOwner', true, '⏳ Memeriksa Akun...');
+    try {
+      if (FlokioDB.clearCache) FlokioDB.clearCache();
+      if (FlokioDB.flushPendingSync) await FlokioDB.flushPendingSync();
+      const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+      if (!Array.isArray(ownersList) || ownersList.length === 0) {
+        if (FlokioDB.isCloudOnline && !FlokioDB.isCloudOnline()) {
+          alert('⚠️ KONEKSI INTERNET TERPUTUS!\n\nTidak dapat terhubung ke Cloud Database. Pastikan HP/perangkat Anda memiliki koneksi internet lalu coba login lagi.');
+        } else {
+          alert('⛔ AKSES DITOLAK!\n\nBelum ada akun Owner yang terdaftar di Cloud Database.\n\nSilakan buat akun Owner terlebih dahulu melalui Portal Master Developer (master.html).');
+        }
+        return;
       }
-      return;
-    }
 
-    const cleanUserInput = userInput.toLowerCase();
-    const cleanDigits = userInput.replace(/\D/g, '');
+      const cleanUserInput = userInput.toLowerCase();
+      const cleanDigits = userInput.replace(/\D/g, '');
 
-    // 1. Prioritas Utama: Cocokkan User ID unik atau Nomor WA unik
-    let matchedOwner = ownersList.find(o => {
-      const userMatch = o.user && (o.user.trim().toLowerCase() === cleanUserInput);
-      const cleanDBWA = (o.wa || '').replace(/\D/g, '');
-      const waMatch = (cleanDigits.length >= 8 && cleanDBWA.length >= 8 && (
-        cleanDBWA === cleanDigits ||
-        cleanDBWA.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
-        cleanDBWA.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
-      )) || (o.wa && o.wa.trim() === userInput);
-      return userMatch || waMatch;
-    });
+      // 1. Cari semua kandidat yang cocok User ID atau WA (anti-gagal jika pernah ada duplikat historis)
+      const primaryCandidates = ownersList.filter(o => {
+        const userMatch = o.user && (o.user.trim().toLowerCase() === cleanUserInput);
+        const cleanDBWA = (o.wa || '').replace(/\D/g, '');
+        const waMatch = (cleanDigits.length >= 8 && cleanDBWA.length >= 8 && (
+          cleanDBWA === cleanDigits ||
+          cleanDBWA.replace(/^62/, '0') === cleanDigits.replace(/^62/, '0') ||
+          cleanDBWA.replace(/^0/, '62') === cleanDigits.replace(/^0/, '62')
+        )) || (o.wa && o.wa.trim() === userInput);
+        return userMatch || waMatch;
+      });
 
-    // 2. Fallback: Jika login pakai Nama Lengkap (anti-bentrok jika ada 2 owner bernama sama, cek PIN sekaligus)
-    if (!matchedOwner) {
-      const byName = ownersList.filter(o => o.nama && (o.nama.replace(/\s+/g, '').toLowerCase() === cleanUserInput || o.nama.trim().toLowerCase() === cleanUserInput));
-      if (byName.length > 0) {
-        matchedOwner = byName.find(o => o.pin === pass) || byName[0];
+      let matchedOwner = null;
+      if (primaryCandidates.length > 0) {
+        matchedOwner = primaryCandidates.find(o => String(o.pin || '') === pass) || primaryCandidates[0];
       }
+
+      // 2. Fallback: Jika login pakai Nama Lengkap (cek PIN sekaligus)
+      if (!matchedOwner) {
+        const byName = ownersList.filter(o => o.nama && (o.nama.replace(/\s+/g, '').toLowerCase() === cleanUserInput || o.nama.trim().toLowerCase() === cleanUserInput));
+        if (byName.length > 0) {
+          matchedOwner = byName.find(o => String(o.pin || '') === pass) || byName[0];
+        }
+      }
+
+      if (!matchedOwner) {
+        alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" tidak ditemukan di Cloud Database.\n\nPastikan ejaan User ID sudah benar dan akun sudah dibuat di Portal Master Developer (master.html).`);
+        return;
+      }
+
+      if (matchedOwner.aktif === false) {
+        alert(`⛔ AKSES DITANGGUHKAN!\n\nAkun Owner "${matchedOwner.nama}" sedang dinonaktifkan / dibekukan oleh Master Developer. Silakan hubungi Master Developer.`);
+        return;
+      }
+
+      if (String(matchedOwner.pin || '') !== pass) {
+        alert('PIN Owner Salah! Harap periksa kembali PIN Anda.');
+        return;
+      }
+
+      if (!matchedOwner.tier) {
+        matchedOwner.tier = 'standar';
+        matchedOwner.quota_kandang = 3;
+        matchedOwner.quota_ak = 3;
+      }
+
+      currentPenjaga = null;
+      currentOwner = matchedOwner;
+      await FlokioDB.saveSetting('owner_account', matchedOwner);
+      saveSession('owner', 'beranda');
+      setRole('owner');
+
+      // Reset status aktif agar tidak membawa data flok/kandang milik owner lain
+      activeKandangId = null;
+      activeFlok = null;
+      dailyLogs = [];
+      await reloadAppData();
+
+      navigateTo('beranda');
+      showToast(`Login Berhasil! Selamat datang, ${matchedOwner.nama} (Owner ${matchedOwner.farm || ''}).`);
+    } finally {
+      setBtnLoading('btnLoginOwner', false);
     }
-
-    if (!matchedOwner) {
-      alert(`⛔ AKSES DITOLAK!\n\nUser ID atau Nomor WhatsApp "${userInput}" tidak ditemukan di Cloud Database.\n\nPastikan ejaan User ID sudah benar dan akun sudah dibuat di Portal Master Developer (master.html).`);
-      return;
-    }
-
-    if (matchedOwner.aktif === false) {
-      alert(`⛔ AKSES DITANGGUHKAN!\n\nAkun Owner "${matchedOwner.nama}" sedang dinonaktifkan / dibekukan oleh Master Developer. Silakan hubungi Master Developer.`);
-      return;
-    }
-
-    if (matchedOwner.pin !== pass) {
-      alert('PIN Owner Salah! Harap periksa kembali PIN Anda.');
-      return;
-    }
-
-    if (!matchedOwner.tier) {
-      matchedOwner.tier = 'standar';
-      matchedOwner.quota_kandang = 3;
-      matchedOwner.quota_ak = 3;
-    }
-
-    currentOwner = matchedOwner;
-    await FlokioDB.saveSetting('owner_account', matchedOwner);
-    saveSession('owner', 'beranda');
-    setRole('owner');
-
-    // Reset status aktif agar tidak membawa data flok/kandang milik owner lain
-    activeKandangId = null;
-    activeFlok = null;
-    dailyLogs = [];
-    await reloadAppData();
-
-    navigateTo('beranda');
-    showToast(`Login Berhasil! Selamat datang, ${matchedOwner.nama} (Owner ${matchedOwner.farm || ''}).`);
   }
 }
 
@@ -1145,6 +1182,7 @@ async function submitCreateOwnerMaster() {
     return;
   }
 
+  if (FlokioDB.clearCache) FlokioDB.clearCache();
   const ownersList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
 
   // Validasi duplikasi User ID (Case-Insensitive)
@@ -1170,13 +1208,14 @@ async function submitCreateOwnerMaster() {
     wa: wa,     // Nomor WhatsApp (misal: 081234567899)
     pin: pin,
     farm: farm || 'Flokio Broiler Farm',
+    tier: 'standar',
+    quota_kandang: 3,
+    quota_ak: 3,
     aktif: true,
     created_at: new Date().toISOString()
   };
 
-  ownersList.push(newOwner);
-  await FlokioDB.saveSetting('owner_accounts_list', ownersList);
-  await FlokioDB.saveSetting('owner_account', newOwner);
+  await FlokioDB.saveOwner(newOwner);
 
   // Reset form
   if (document.getElementById('inputMasterNamaOwner')) document.getElementById('inputMasterNamaOwner').value = '';
@@ -1212,7 +1251,7 @@ async function toggleOwnerStatusMaster(id) {
   if (!target) return;
 
   target.aktif = target.aktif === false ? true : false;
-  await FlokioDB.saveSetting('owner_accounts_list', ownersList);
+  await FlokioDB.saveOwner(target);
 
   await renderMasterDashboard();
   showToast(`Status Owner "${target.nama}" diubah menjadi: ${target.aktif ? '🟢 Aktif' : '🔴 Nonaktif'}`);
@@ -1230,7 +1269,7 @@ async function promptGantiOwnerPinMaster(id) {
   }
 
   target.pin = newPin.trim();
-  await FlokioDB.saveSetting('owner_accounts_list', ownersList);
+  await FlokioDB.saveOwner(target);
 
   await renderMasterDashboard();
   showToast(`PIN Owner "${target.nama}" berhasil diubah menjadi: ${target.pin}`);
@@ -1457,6 +1496,7 @@ function closeModalTambahAnakKandang() {
 }
 
 async function submitTambahAnakKandang() {
+  if (FlokioDB.clearCache) FlokioDB.clearCache();
   const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
   const myAK = (await getOwnerAnakKandangList()) || [];
   const tierInfo = getActiveOwnerTier();
@@ -1735,10 +1775,11 @@ function setRole(role) {
       }
     }
 
-    if (topBadge) topBadge.innerText = `👷 ${currentPenjaga.nama} (Penjaga)`;
+    const penjagaNamaSafe = (currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama : 'Penjaga';
+    if (topBadge) topBadge.innerText = `👷 ${penjagaNamaSafe} (Penjaga)`;
     if (sidebarRoleTag) sidebarRoleTag.innerText = 'Mode: Penjaga Kandang';
-    if (sidebarUserLabel) sidebarUserLabel.innerText = currentPenjaga.nama;
-    if (sidebarSubLabel) sidebarSubLabel.innerText = 'Operator Kandang 01';
+    if (sidebarUserLabel) sidebarUserLabel.innerText = penjagaNamaSafe;
+    if (sidebarSubLabel) sidebarSubLabel.innerText = activeKandangObj ? activeKandangObj.nama : 'Operator Kandang';
   }
 
   if (currentRole === 'kandang' && currentScreen === 'rekap') {
@@ -2063,11 +2104,11 @@ function renderAllViews() {
   const oIP = document.getElementById('ownerCardIP');
   if (oIP) oIP.innerText = metrics.estIP;
 
-  // 2. Render Kartu Flok Anak Kandang
+  // 2. Render Kartu Flok Anak Kandang (aman terhadap currentPenjaga === null saat mode Owner)
   const wFlokBadge = document.getElementById('workerCardFlokBadge');
   if (wFlokBadge) wFlokBadge.innerText = `Flok #${activeFlok.nomor_flok}`;
   const wShift = document.getElementById('lblWorkerShift');
-  if (wShift) wShift.innerText = currentPenjaga.nama;
+  if (wShift) wShift.innerText = (currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama : '-';
   const wUmurBadge = document.getElementById('workerCardUmurBadge');
   if (wUmurBadge) wUmurBadge.innerText = `Hari ke-${umurTerkini}`;
   const wSisaAyam = document.getElementById('workerCardSisaAyam');
@@ -2091,7 +2132,7 @@ function renderAllViews() {
   const kFCR = document.getElementById('kandang01FCRTag');
   if (kFCR) kFCR.innerText = metrics.fcr;
   const kPenjaga = document.getElementById('kandang01PenjagaTag');
-  if (kPenjaga) kPenjaga.innerText = currentPenjaga.nama.split(' ')[0];
+  if (kPenjaga) kPenjaga.innerText = (currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama.split(' ')[0] : (currentDayLog?.diinput_oleh?.split(' ')[0] || '-');
   const kUmur = document.getElementById('kandang01UmurTag');
   if (kUmur) kUmur.innerText = `Hari ke-${umurTerkini}`;
   const kStatusTag = document.getElementById('kandang01StatusTag');
@@ -2120,9 +2161,10 @@ function renderOwnerAuditView(metrics) {
   if (auditPicker) auditPicker.innerText = `H-${currentInputUmur}`;
 
   const opName = document.getElementById('ownerViewOperatorName');
-  if (opName) opName.innerText = currentPenjaga.nama;
+  const pelaporNama = (log && log.diinput_oleh) ? log.diinput_oleh : ((currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama : 'Tim Kandang');
+  if (opName) opName.innerText = pelaporNama;
   const opWA = document.getElementById('ownerViewOperatorWA');
-  if (opWA) opWA.innerText = currentPenjaga.wa;
+  if (opWA) opWA.innerText = (currentPenjaga && currentPenjaga.wa && currentPenjaga.wa !== '-') ? currentPenjaga.wa : (activeKandangObj?.nama || '-');
 
   const oMati = document.getElementById('ownerViewMati');
   const oMort = document.getElementById('ownerViewMortalitas');
@@ -2163,23 +2205,29 @@ function renderOwnerAuditView(metrics) {
 }
 
 function updatePenjagaWAInfo(log) {
-  let rawWA = (currentPenjaga.wa || '081234567890').trim();
+  let rawWA = ((currentPenjaga && currentPenjaga.wa && currentPenjaga.wa !== '-') ? currentPenjaga.wa : '').trim();
+  const btnWA = document.getElementById('btnOwnerChatWA');
+  if (!btnWA) return;
+
+  const kLabel = activeKandangObj ? `${getKandangLokasi(activeKandangObj)} • ${activeKandangObj.nama}` : 'Kandang';
+  const targetName = (log && log.diinput_oleh) ? log.diinput_oleh : ((currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama : 'Tim Kandang');
+  const textMsg = encodeURIComponent(
+    `Halo ${targetName}, saya sudah pantau laporan ${kLabel} Hari ke-${currentInputUmur}.\n` +
+    `Kematian: ${log ? log.kematian_ekor : 0} ekor, Pakan: ${log ? log.pakan_pakai_kg : 0} kg.\n` +
+    `Tolong pastikan ventilasi dan sekam selalu terjaga baik.`
+  );
+
+  if (!rawWA) {
+    btnWA.href = `https://wa.me/?text=${textMsg}`;
+    return;
+  }
   let cleanWA = rawWA.replace(/[^0-9]/g, '');
   if (cleanWA.startsWith('0')) {
     cleanWA = '62' + cleanWA.substring(1);
   } else if (!cleanWA.startsWith('62')) {
     cleanWA = '62' + cleanWA;
   }
-
-  const btnWA = document.getElementById('btnOwnerChatWA');
-  if (btnWA) {
-    const textMsg = encodeURIComponent(
-      `Halo Mas ${currentPenjaga.nama}, saya sudah pantau laporan Kandang 01 Hari ke-${currentInputUmur}.\n` +
-      `Kematian: ${log ? log.kematian_ekor : 0} ekor, Pakan: ${log ? log.pakan_pakai_kg : 0} kg.\n` +
-      `Tolong pastikan ventilasi dan sekam selalu terjaga baik.`
-    );
-    btnWA.href = `https://wa.me/${cleanWA}?text=${textMsg}`;
-  }
+  btnWA.href = `https://wa.me/${cleanWA}?text=${textMsg}`;
 }
 
 // Render Layar Akun
@@ -2223,10 +2271,13 @@ async function renderAkunView() {
     if (btnGantiPin) btnGantiPin.classList.add('hidden');
     const cardSync = document.getElementById('cardSinkronisasiCadangan');
     if (cardSync) cardSync.classList.add('hidden');
-    if (avatar) avatar.innerText = currentPenjaga.nama.substring(0, 2).toUpperCase();
-    if (nama) nama.innerText = currentPenjaga.nama;
-    const kandangLabel = currentPenjaga.kandang_id === 'k02' ? 'Kandang 02' : 'Kandang 01';
-    if (desc) desc.innerText = `Pekerja Lapangan ${kandangLabel} (ID: ${currentPenjaga.user || '-'})`;
+    const pNama = (currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama : 'Petugas';
+    if (avatar) avatar.innerText = pNama.substring(0, 2).toUpperCase();
+    if (nama) nama.innerText = pNama;
+    const kLabelAK = activeKandangObj
+      ? `📍 ${getKandangLokasi(activeKandangObj)} • ${activeKandangObj.nama}${(currentPenjaga?.lantai && currentPenjaga.lantai !== 'all') ? ' (Lt. ' + currentPenjaga.lantai + ')' : ''}`
+      : 'Kandang Penugasan';
+    if (desc) desc.innerText = `Pekerja Lapangan ${kLabelAK} (ID: ${currentPenjaga?.user || '-'})`;
     if (targetLabel) targetLabel.innerText = 'Owner';
     if (cardManajemenAK) cardManajemenAK.classList.add('hidden'); // Sembunyikan total dari anak kandang
     if (btnEditOwner) btnEditOwner.classList.add('hidden');
@@ -2451,12 +2502,24 @@ function updateCatatanLive(val) {
   if (elSaved) elSaved.innerText = `"${clean}"`;
 }
 
-// ================= SIMPAN LOG HARIAN =================
+// ================= SIMPAN LOG HARIAN (DENGAN ANTI DOUBLE-TAP & OFFLINE QUEUE) =================
 async function simpanLog(advanceToNext = false) {
+  if (isSavingLog) return;
+
+  const numFloors = Math.max(1, Number(activeKandangObj?.jumlah_lantai) || 1);
+  if (numFloors > 1 && activeFloor === 'all') {
+    alert('Pilih salah satu tab Lantai (Lantai 1 / 2 / 3) terlebih dahulu untuk menginput catatan harian.');
+    return;
+  }
+
   if (!activeFlok) {
     showToast('Peringatan: Tidak ada flok yang aktif.');
     return;
   }
+
+  isSavingLog = true;
+  const activeBtnId = advanceToNext ? 'btnSimpanLogLanjut' : 'btnSimpanLogHari';
+  setBtnLoading(activeBtnId, true, '⏳ Menyimpan...');
 
   const mati = parseInt(document.getElementById('inputMati').value) || 0;
   let pakanVal = parseFloat(document.getElementById('inputPakan').value) || 0;
@@ -2470,6 +2533,7 @@ async function simpanLog(advanceToNext = false) {
   const logPayload = {
     id: `log_${activeFlok.id}_h${currentInputUmur}`,
     flok_id: activeFlok.id,
+    owner_id: getActiveOwnerId(),
     umur_hari: currentInputUmur,
     tanggal: tglRecord,
     kematian_ekor: mati,
@@ -2483,22 +2547,35 @@ async function simpanLog(advanceToNext = false) {
     waktu_input: new Date().toISOString()
   };
 
+  let cloudSynced = true;
   try {
-    await FlokioDB.saveDailyLog(logPayload);
+    const saveRes = await FlokioDB.saveDailyLog(logPayload);
+    cloudSynced = saveRes ? saveRes.cloudSynced !== false : false;
     dailyLogs = await FlokioDB.getDailyLogsByFlok(activeFlok.id);
     kandangFloorLogsMap[activeFlok.id] = dailyLogs;
   } catch (e) {
     console.error('Gagal simpan log ke DB:', e);
+    alert('❌ Gagal menyimpan catatan! Periksa memori browser Anda dan coba lagi.');
+    setBtnLoading(activeBtnId, false);
+    isSavingLog = false;
+    return;
+  } finally {
+    setBtnLoading(activeBtnId, false);
+    isSavingLog = false;
   }
 
   renderAllViews();
   selectUmur(currentInputUmur);
 
+  const syncSuffix = cloudSynced
+    ? 'Tersimpan & Tersinkron ke Cloud!'
+    : 'Tersimpan di HP (Offline) — akan otomatis sync saat sinyal ada!';
+
   if (advanceToNext && currentInputUmur < 35) {
-    showToast(`Hari ke-${currentInputUmur} Disimpan! Lanjut ke Hari ke-${currentInputUmur + 1}.`);
+    showToast(`Hari ke-${currentInputUmur} ${cloudSynced ? 'Tersinkron! Lanjut H+' + (currentInputUmur + 1) : 'Tersimpan Offline! Lanjut H+' + (currentInputUmur + 1)}`);
     stepUmur(1);
   } else {
-    showToast(`Catatan Hari ke-${currentInputUmur} Berhasil Disimpan & Tersinkron!`);
+    showToast(`Catatan Hari ke-${currentInputUmur} ${syncSuffix}`);
   }
 }
 
@@ -3135,7 +3212,7 @@ async function previewWA() {
 `*LAPORAN HARIAN RECORDING BROILER — FLOKIO*
 Kandang     : ${kandangName} (Flok #${activeFlok.nomor_flok})
 Umur / Tgl  : Hari ke-${currentInputUmur} (${tglStr})
-Pelapor     : ${currentRole === 'owner' ? (ownerName + ' (Owner)') : (currentPenjaga.nama + ' (Penjaga)')}
+Pelapor     : ${currentRole === 'owner' ? (ownerName + ' (Owner)') : (((currentPenjaga && currentPenjaga.nama) ? currentPenjaga.nama : 'Petugas') + ' (Penjaga)')}
 ----------------------------------------
 • Kematian/Afkir : ${mati} ekor
 • Pakan Pakai    : ${pakanKg} kg (${jenis})
@@ -3286,14 +3363,18 @@ function recalcChickinMultiFloorTotal() {
 }
 
 async function openModalChickin() {
+  if (!activeKandangId) {
+    alert('Silakan buat gedung kandang terlebih dahulu di menu Kandang sebelum memulai Chick-in.');
+    return;
+  }
   let nextNum = 1;
   try {
     const oid = getActiveOwnerId();
-    const allFloks = (await FlokioDB.getAllFloks()) || [];
-    const validFloks = allFloks.filter(f => f && f.nomor_flok && f.id !== 'flok_k01_4' && (!f.owner_id || f.owner_id === oid));
+    const kandangFloks = (await FlokioDB.getFloksByKandang(activeKandangId, oid)) || [];
+    const validFloks = kandangFloks.filter(f => f && f.nomor_flok && f.id !== 'flok_k01_4' && f.owner_id === oid);
     if (validFloks.length > 0) {
       nextNum = Math.max(...validFloks.map(f => Number(f.nomor_flok) || 0)) + 1;
-    } else if (activeFlok && activeFlok.nomor_flok) {
+    } else if (activeFlok && activeFlok.nomor_flok && activeFlok.owner_id === oid) {
       nextNum = Number(activeFlok.nomor_flok) + 1;
     }
   } catch (e) {
@@ -3560,6 +3641,11 @@ async function submitPanen() {
   if (!activeFlok) return;
 
   if (panenMode === 'jarang') {
+    const numFloorsJ = Math.max(1, Number(activeKandangObj?.jumlah_lantai) || 1);
+    if (numFloorsJ > 1 && activeFloor === 'all') {
+      alert('Untuk mencatat Panen Jarang per lantai, silakan pilih tab Lantai 1 / Lantai 2 / Lantai 3 terlebih dahulu.\n\nAtau pilih tab "Panen Total (Tutup Flok)" untuk menutup panen gabungan seluruh lantai.');
+      return;
+    }
     const tgl = document.getElementById('inputPanenJarangDate').value;
     const umur = parseInt(document.getElementById('inputPanenJarangUmur').value) || 28;
     const ekor = parseInt(document.getElementById('inputPanenJarangEkor').value) || 0;
@@ -4118,16 +4204,17 @@ async function renderKandangDropdowns() {
   }
 }
 
-// ================= EKSPOR & IMPOR DATA (SINKRONISASI OFFLINE) =================
+// ================= EKSPOR & IMPOR DATA (TERISOLASI PER OWNER) =================
 async function exportDataBackup() {
   try {
-    const jsonStr = await FlokioDB.exportAllData();
+    const oid = getActiveOwnerId();
+    const jsonStr = await FlokioDB.exportAllData(oid);
 
     const blob = new Blob([jsonStr], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `flokio_backup_flok${activeFlok ? activeFlok.nomor_flok : '4'}_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `flokio_backup_${(currentOwner?.user || 'owner')}_${new Date().toISOString().split('T')[0]}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -4170,7 +4257,7 @@ async function submitImportData() {
   }
 
   try {
-    await FlokioDB.importAllData(jsonStr);
+    await FlokioDB.importAllData(jsonStr, getActiveOwnerId());
     await reloadAppData();
     closeModalImport();
     renderAllViews();

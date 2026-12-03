@@ -138,7 +138,7 @@
               Khusus Gua
             </span>
             <span class="text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full">
-              ☁️ Cloud Supabase Aktif (v33)
+              ☁️ Cloud Supabase Aktif (v34)
             </span>
           </div>
           <p class="text-xs text-slate-400">
@@ -405,7 +405,7 @@
   <!-- ========================================================================= -->
   <!-- 4. LOGIC ENGINE & SCRIPT                                                  -->
   <!-- ========================================================================= -->
-  <script src="js/db.js?v=33"></script>
+  <script src="js/db.js?v=34"></script>
   <script>
     // State
     let isMasterUnlocked = false;
@@ -658,6 +658,13 @@
         return;
       }
 
+      // Sinkronkan daftar terbaru dari Cloud sebelum cek duplikasi User ID
+      if (FlokioDB.clearCache) FlokioDB.clearCache();
+      try {
+        const freshList = await FlokioDB.getSetting('owner_accounts_list');
+        if (Array.isArray(freshList)) ownerAccountsList = freshList.filter(o => o && o.nama);
+      } catch (_) {}
+
       // Cek duplikasi User ID (Case-Insensitive)
       const userLower = user.toLowerCase();
       const existUser = ownerAccountsList.find(o => (o.user || '').toLowerCase() === userLower);
@@ -723,21 +730,22 @@
       }
     }
 
-    // Toggle Aktif / Nonaktif
+    // Toggle Aktif / Nonaktif (Atomik per Owner)
     async function toggleOwnerStatus(id) {
       const idx = ownerAccountsList.findIndex(o => o.id === id);
       if (idx === -1) return;
       const target = ownerAccountsList[idx];
       const newStatus = target.aktif === false ? true : false;
       target.aktif = newStatus;
-      await saveOwnerAccounts();
+      await FlokioDB.saveOwner(target);
+      try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
       renderOwnerCards();
 
       const statusText = newStatus ? 'DIAKTIFKAN (Bisa login)' : 'DITANGGUHKAN (Login ditolak)';
       alert(`Akun Owner "${target.nama}" sekarang ${statusText}.`);
     }
 
-    // Ganti PIN Owner
+    // Ganti PIN Owner (Atomik per Owner)
     async function promptChangeOwnerPin(id) {
       const target = ownerAccountsList.find(o => o.id === id);
       if (!target) return;
@@ -752,12 +760,13 @@
       }
 
       target.pin = trimmed;
-      await saveOwnerAccounts();
+      await FlokioDB.saveOwner(target);
+      try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
       renderOwnerCards();
       alert(`✅ PIN Owner "${target.nama}" berhasil diperbarui menjadi: ${trimmed}`);
     }
 
-    // Ubah Paket / Tier Lisensi Owner
+    // Ubah Paket / Tier Lisensi Owner (Atomik per Owner)
     async function promptChangeOwnerTier(id) {
       const target = ownerAccountsList.find(o => o.id === id);
       if (!target) return;
@@ -802,7 +811,8 @@
         }
       } catch (_) {}
 
-      await saveOwnerAccounts();
+      await FlokioDB.saveOwner(target);
+      try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
       renderOwnerCards();
       alert(`✅ Tier Akun Owner "${target.nama}" berhasil diubah menjadi: ${newTier.toUpperCase()}!`);
     }

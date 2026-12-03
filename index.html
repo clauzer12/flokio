@@ -17,10 +17,6 @@
   <!-- Tailwind CSS & Custom Stylesheet -->
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="./css/style.css">
-
-  <!-- Firebase Compat (Free Realtime Cloud Sync Adapter) -->
-  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
 </head>
 <body class="bg-[#F8F9FA] min-h-screen flex flex-col items-center justify-center p-0 md:p-4 text-slate-800">
 
@@ -183,7 +179,7 @@
             <span class="text-[10px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">Sesi Offline Siap</span>
           </div>
 
-          <button type="button" onclick="submitLogin('kandang')" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md active:scale-98 transition-all flex items-center justify-center gap-2 bg-gradient-navy">
+          <button type="button" id="btnLoginKandang" onclick="submitLogin('kandang')" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md active:scale-98 transition-all flex items-center justify-center gap-2 bg-gradient-navy">
             <span>Masuk ke Lembar Kerja</span>
             <span>→</span>
           </button>
@@ -223,7 +219,7 @@
             <span class="text-[10px] text-slate-400 font-medium">Hanya akun terdaftar di Dashboard Master</span>
           </div>
 
-          <button type="button" onclick="submitLogin('owner')" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md active:scale-98 transition-all flex items-center justify-center gap-2 bg-gradient-navy">
+          <button type="button" id="btnLoginOwner" onclick="submitLogin('owner')" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md active:scale-98 transition-all flex items-center justify-center gap-2 bg-gradient-navy">
             <span>Masuk ke Dashboard Owner</span>
             <span>→</span>
           </button>
@@ -674,10 +670,10 @@
 
           <!-- ACTION BUTTONS: DUA OPSI SIMPAN UNTUK MEMPERMUDAH SIMULASI SIKLUS -->
           <div class="grid grid-cols-2 gap-2 pt-1">
-            <button type="button" onclick="simpanLog(false)" class="w-full py-3 rounded-xl font-bold text-xs text-[#3B5166] bg-slate-100 hover:bg-slate-200 border border-slate-200 active:scale-98 transition-all">
+            <button type="button" id="btnSimpanLogHari" onclick="simpanLog(false)" class="w-full py-3 rounded-xl font-bold text-xs text-[#3B5166] bg-slate-100 hover:bg-slate-200 border border-slate-200 active:scale-98 transition-all">
               💾 Simpan Hari Ini
             </button>
-            <button type="button" onclick="simpanLog(true)" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md active:scale-98 transition-all bg-gradient-navy" title="Simpan data hari ini dan langsung maju ke hari berikutnya untuk pengujian cepat">
+            <button type="button" id="btnSimpanLogLanjut" onclick="simpanLog(true)" class="w-full py-3 rounded-xl font-bold text-xs text-white shadow-md active:scale-98 transition-all bg-gradient-navy" title="Simpan data hari ini dan langsung maju ke hari berikutnya untuk pengujian cepat">
               💾 Simpan & Lanjut H+1 ❯
             </button>
           </div>
@@ -1851,8 +1847,8 @@
     Aksi Berhasil
   </div>
 
-  <!-- Application Scripts (Bust Cache v33 - Smart RAM Cache + Parallel Cloud Fetch Speedup) -->
-  <script src="./js/db.js?v=33"></script>
-  <script src="./js/app.js?v=33"></script>
+  <!-- Application Scripts (Bust Cache v34 - Production Hardening, Offline Sync Queue & Null-Safe Audit) -->
+  <script src="./js/db.js?v=34"></script>
+  <script src="./js/app.js?v=34"></script>
 </body>
 </html>
