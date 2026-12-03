@@ -138,7 +138,7 @@
               Khusus Gua
             </span>
             <span class="text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded-full">
-              ☁️ Cloud Supabase Aktif (v34)
+              ☁️ Cloud Supabase Aktif (v35)
             </span>
           </div>
           <p class="text-xs text-slate-400">
@@ -405,7 +405,7 @@
   <!-- ========================================================================= -->
   <!-- 4. LOGIC ENGINE & SCRIPT                                                  -->
   <!-- ========================================================================= -->
-  <script src="js/db.js?v=34"></script>
+  <script src="js/db.js?v=35"></script>
   <script>
     // State
     let isMasterUnlocked = false;
@@ -436,20 +436,14 @@
           await FlokioDB.saveSetting('master_passcode', masterPasscode);
         }
 
-        // Ambil list owner dari Cloud Supabase
+        // Ambil list owner dari Cloud Supabase (Cloud adalah sumber kebenaran tunggal)
+        if (FlokioDB.clearCache) FlokioDB.clearCache();
         let list = await FlokioDB.getSetting('owner_accounts_list');
-        if (Array.isArray(list) && list.length > 0) {
+        if (Array.isArray(list)) {
           ownerAccountsList = list.filter(o => o && o.nama && o.wa);
+          try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
         } else {
-          // Jika Cloud masih kosong tapi localStorage punya akun lama, otomatis upload ke Cloud!
-          let lsList = [];
-          try { lsList = JSON.parse(localStorage.getItem('flokio_owner_accounts') || '[]'); } catch (_) {}
-          if (Array.isArray(lsList) && lsList.length > 0) {
-            ownerAccountsList = lsList.filter(o => o && o.nama && o.wa);
-            await saveOwnerAccounts();
-          } else {
-            ownerAccountsList = [];
-          }
+          ownerAccountsList = [];
         }
       } catch (err) {
         console.warn('[Master] Gagal konek IndexedDB, fallback ke localStorage:', err);
@@ -694,7 +688,7 @@
       const quotaAK = tier === 'juragan' ? 50 : (tier === 'pro' ? 8 : 3);
 
       const newOwner = {
-        id: 'owner_' + Date.now().toString(36),
+        id: 'owner_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
         nama: nama,
         user: user, // User ID (misal: supardi)
         wa: wa,     // Nomor WhatsApp (misal: 081234567899)
@@ -707,9 +701,11 @@
         created_at: new Date().toISOString()
       };
 
-      ownerAccountsList.unshift(newOwner);
       const saveRes = await FlokioDB.saveOwner(newOwner);
-      try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
+      if (saveRes && saveRes.ok) {
+        ownerAccountsList.unshift(newOwner);
+        try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(ownerAccountsList)); } catch (_) {}
+      }
 
       // Reset form
       document.getElementById('ownerNama').value = '';

@@ -325,8 +325,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentPenjaga = null;
     }
 
-    // Muat Flok Aktif (Bersih)
-    await reloadAppData();
+    // Muat Flok Aktif hanya jika masih ada sesi valid (cegah pembuatan Kandang 01 yatim untuk owner yang sudah dihapus)
+    if (savedSessInit && savedSessInit.isLoggedIn && currentOwner) {
+      await reloadAppData();
+    }
 
     // Inisialisasi dropdown umur (Hari 1 s.d. Hari 35)
     initUmurDropdown();
@@ -781,9 +783,40 @@ async function ensureAuthData() {
     } catch (_) {}
 
     const savedOwner = await FlokioDB.getSetting('owner_account');
+    const savedPenjaga = await FlokioDB.getSetting('current_penjaga');
     const savedSess = getSavedSession();
-    if (savedSess && savedSess.isLoggedIn && savedOwner && savedOwner.nama) {
-      currentOwner = savedOwner;
+    const isOnlineCloud = !FlokioDB.isCloudOnline || FlokioDB.isCloudOnline();
+
+    if (savedSess && savedSess.isLoggedIn) {
+      if (savedSess.role === 'kandang') {
+        const akMatch = savedPenjaga?.id && akList.find(a => a && a.id === savedPenjaga.id && a.aktif !== false);
+        const owMatch = akMatch && ownerList.find(o => o && o.id === akMatch.owner_id && o.aktif !== false);
+        if (isOnlineCloud && (!akMatch || !owMatch)) {
+          // Akun Owner atau Anak Kandang sudah dihapus/dinonaktifkan di Cloud -> paksa logout & bersihkan cache lama
+          const staleOid = savedPenjaga?.owner_id || savedOwner?.id;
+          clearSession();
+          currentOwner = null;
+          currentPenjaga = null;
+          await FlokioDB.saveSetting('owner_account', null);
+          await FlokioDB.saveSetting('current_penjaga', null);
+          if (staleOid && FlokioDB.purgeLocalOwnerData) await FlokioDB.purgeLocalOwnerData(staleOid);
+        } else {
+          currentOwner = owMatch || savedOwner;
+        }
+      } else {
+        const owMatch = savedOwner?.id && ownerList.find(o => o && o.id === savedOwner.id && o.aktif !== false);
+        if (isOnlineCloud && !owMatch) {
+          // Akun Owner sudah dihapus/dinonaktifkan di Cloud -> paksa logout & bersihkan sisa data lokal owner lama
+          clearSession();
+          currentOwner = null;
+          currentPenjaga = null;
+          await FlokioDB.saveSetting('owner_account', null);
+          await FlokioDB.saveSetting('current_penjaga', null);
+          if (savedOwner?.id && FlokioDB.purgeLocalOwnerData) await FlokioDB.purgeLocalOwnerData(savedOwner.id);
+        } else {
+          currentOwner = owMatch || savedOwner;
+        }
+      }
     } else {
       currentOwner = null;
     }
@@ -805,41 +838,30 @@ async function checkActivationHash() {
     const payload = JSON.parse(jsonStr);
 
     if (payload && payload.action === 'activate_owner' && payload.wa && payload.nama) {
-      let list = (await FlokioDB.getSetting('owner_accounts_list')) || [];
-      if (!Array.isArray(list)) list = [];
-      const cleanWA = (payload.wa || '').replace(/\D/g, '');
-      const existIdx = list.findIndex(o => (o.wa || '').replace(/\D/g, '') === cleanWA);
-
-      const ownerData = {
-        id: payload.id || ('owner_' + Date.now().toString(36)),
-        nama: payload.nama,
-        user: payload.user || payload.wa, // Simpan User ID asli (misal: supardi)
-        wa: payload.wa,
-        pin: payload.pin,
-        farm: payload.farm || 'Peternakan Ayam Flokio',
-        quota_ak: 3,
-        aktif: true,
-        created_at: payload.issued_at || new Date().toISOString()
-      };
-
-      if (existIdx >= 0) {
-        list[existIdx] = ownerData;
-      } else {
-        list.push(ownerData);
-      }
-
-      await FlokioDB.saveSetting('owner_accounts_list', list);
-      localStorage.setItem('flokio_owner_accounts', JSON.stringify(list));
+      if (FlokioDB.clearCache) FlokioDB.clearCache();
+      const cloudList = (await FlokioDB.getSetting('owner_accounts_list')) || [];
+      const cloudOwner = Array.isArray(cloudList)
+        ? cloudList.find(o => o && payload.id && o.id === payload.id)
+        : null;
 
       try { history.replaceState(null, null, window.location.pathname); } catch (e) {}
 
+      if (!cloudOwner) {
+        alert('⚠️ Link aktivasi ini sudah kedaluwarsa karena akun Owner tersebut telah dihapus atau diganti di Cloud Database.\n\nSilakan minta link aktivasi baru dari Master Developer.');
+        return;
+      }
+      if (cloudOwner.aktif === false) {
+        alert(`⛔ Akun Owner "${cloudOwner.nama}" sedang ditangguhkan oleh Master Developer.`);
+        return;
+      }
+
       switchLoginTab('owner');
       const inputUser = document.getElementById('loginOwnerUser');
-      if (inputUser) inputUser.value = payload.user || payload.wa;
+      if (inputUser) inputUser.value = cloudOwner.user || cloudOwner.wa;
       const inputPass = document.getElementById('loginOwnerPass');
-      if (inputPass) inputPass.value = payload.pin;
+      if (inputPass) inputPass.value = cloudOwner.pin;
 
-      alert(`🎉 AKUN OWNER RESMI BERHASIL DIAKTIFKAN!\n\nSelamat datang, ${payload.nama}!\nAkun Owner untuk peternakan "${payload.farm}" telah diotorisasi oleh Master Developer (Gua).\n\n👤 User ID: ${payload.user || payload.wa} (Bisa huruf besar/kecil saat login)\n📱 No. WhatsApp: ${payload.wa}\n🔑 PIN: ${payload.pin}\n\nSilakan klik tombol "Masuk ke Dashboard Owner" untuk mulai menggunakan Flokio.`);
+      alert(`🎉 AKUN OWNER RESMI BERHASIL DIAKTIFKAN!\n\nSelamat datang, ${cloudOwner.nama}!\nAkun Owner untuk peternakan "${cloudOwner.farm}" aktif di Cloud Database.\n\n👤 User ID: ${cloudOwner.user || cloudOwner.wa} (Bisa huruf besar/kecil saat login)\n📱 No. WhatsApp: ${cloudOwner.wa}\n🔑 PIN: ${cloudOwner.pin}\n\nSilakan klik tombol "Masuk ke Dashboard Owner" untuk mulai menggunakan Flokio.`);
     }
   } catch (err) {
     console.warn('[Activation] Gagal memproses token aktivasi:', err);
@@ -1202,7 +1224,7 @@ async function submitCreateOwnerMaster() {
   }
 
   const newOwner = {
-    id: `owner_${Date.now()}`,
+    id: `owner_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     nama: nama,
     user: user, // User ID (misal: supardi)
     wa: wa,     // Nomor WhatsApp (misal: 081234567899)

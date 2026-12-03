@@ -38,6 +38,23 @@ function savePendingSyncQueue(queue) {
   } catch (_) {}
 }
 
+function purgePendingSyncForOwner(ownerId, kIds = new Set(), fIds = new Set()) {
+  if (!ownerId) return;
+  const queue = loadPendingSyncQueue();
+  if (queue.length === 0) return;
+  const filtered = queue.filter(q => {
+    const p = q.payload || {};
+    if (p.owner_id === ownerId || p.id === ownerId) return false;
+    if (p.kandang_id && kIds.has(p.kandang_id)) return false;
+    if (p.flok_id && fIds.has(p.flok_id)) return false;
+    if (p.id && (kIds.has(p.id) || fIds.has(p.id))) return false;
+    const fq = q.filterQuery || '';
+    if (fq.includes(encodeURIComponent(ownerId)) || fq.includes(ownerId)) return false;
+    return true;
+  });
+  savePendingSyncQueue(filtered);
+}
+
 function enqueuePendingSync(item) {
   const queue = loadPendingSyncQueue();
   // Deduplikasi: jika ada operasi untuk ID/filter yang sama, timpa dengan versi terbaru
@@ -299,175 +316,13 @@ async function seedInitialData(db) {
   }
 }
 
-// Migrasi Merge otomatis 1x per perangkat: menggabungkan data lama dari laptop MAUPUN tablet ke Supabase tanpa saling menimpa!
+// Migrasi legacy dinonaktifkan untuk akun terhapus: Cloud Supabase adalah satu-satunya sumber kebenaran agar perangkat lama tidak pernah menghidupkan kembali data owner yang sudah dihapus.
 async function migrateLocalToCloudIfNeeded(db) {
   if (migrationChecked) return;
   migrationChecked = true;
-
-  const MIGRATION_FLAG = 'flokio_supabase_migrated_v2';
   try {
-    if (localStorage.getItem(MIGRATION_FLAG) === 'true') return;
+    localStorage.setItem('flokio_supabase_migrated_v2', 'true');
   } catch (_) {}
-
-  try {
-    // Pastikan online sebelum migrasi
-    const cloudOwnersRes = await sbSelect('flokio_owners', 'select=id,user_id', true);
-    if (cloudOwnersRes === null) return; // Sedang offline, coba lagi saat online
-
-    const owRec = await getRecord(db, 'settings', 'owner_accounts_list');
-    let localOwners = (owRec && Array.isArray(owRec._val)) ? owRec._val : [];
-    if (localOwners.length === 0) {
-      try {
-        const ls = JSON.parse(localStorage.getItem('flokio_owner_accounts') || '[]');
-        if (Array.isArray(ls) && ls.length > 0) localOwners = ls;
-      } catch (_) {}
-    }
-
-    if (localOwners.length === 0) {
-      try { localStorage.setItem(MIGRATION_FLAG, 'true'); } catch (_) {}
-      return;
-    }
-
-    console.log(`[FlokioMigration] Menemukan ${localOwners.length} akun Owner lokal di perangkat ini. Menggabungkan (merge) ke Supabase Cloud...`);
-
-    const existingCloudOwnerIds = new Set(cloudOwnersRes.map(r => r.id));
-    const existingCloudUserIds = new Set(cloudOwnersRes.map(r => (r.user_id || '').trim().toLowerCase()).filter(Boolean));
-    const validOwnerIds = new Set(existingCloudOwnerIds);
-    const ownerRows = [];
-    for (const o of localOwners) {
-      if (!o || !o.nama) continue;
-      if (!o.id) o.id = 'owner_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-      const uLower = (o.user || '').trim().toLowerCase();
-      // Cegah duplikasi User ID saat migrasi dari perangkat kedua
-      if (existingCloudUserIds.has(uLower) && !existingCloudOwnerIds.has(o.id)) {
-        continue;
-      }
-      validOwnerIds.add(o.id);
-      if (!existingCloudOwnerIds.has(o.id)) {
-        existingCloudUserIds.add(uLower);
-        ownerRows.push({
-          id: o.id,
-          user_id: uLower,
-          wa: o.wa || '',
-          data: o,
-          updated_at: new Date().toISOString()
-        });
-      }
-    }
-
-    const firstLocalOwnerId = localOwners[0].id;
-    if (ownerRows.length > 0) {
-      await sbUpsert('flokio_owners', ownerRows);
-    }
-
-    // 2. Merge Anak Kandang
-    const akRec = await getRecord(db, 'settings', 'anak_kandang_list');
-    const localAK = (akRec && Array.isArray(akRec._val)) ? akRec._val : [];
-    const akRows = [];
-    for (const a of localAK) {
-      if (!a || !a.id) continue;
-      if (!a.owner_id || !validOwnerIds.has(a.owner_id)) a.owner_id = firstLocalOwnerId;
-      akRows.push({
-        id: a.id,
-        owner_id: a.owner_id,
-        user_id: (a.user || '').toLowerCase(),
-        data: a,
-        updated_at: new Date().toISOString()
-      });
-    }
-    if (akRows.length > 0) {
-      await sbUpsert('flokio_anak_kandang', akRows);
-    }
-
-    // 3. Merge Kandang (jika id 'k01' bentrok antar perangkat, beri prefix owner_id agar tidak menimpa!)
-    const localK = await getAllRecords(db, 'kandang');
-    const kandangIdMap = {};
-    const validKandangIds = new Set();
-    const kRows = [];
-    for (const k of localK) {
-      if (!k || !k.id) continue;
-      const origId = k.id;
-      if (!k.owner_id || !validOwnerIds.has(k.owner_id)) {
-        k.owner_id = firstLocalOwnerId;
-      }
-      // Jika ID masih generik 'k01'/'k02', ubah jadi unik per owner agar aman saat digabung dari 2 perangkat
-      if (k.id === 'k01' || k.id === 'k02') {
-        k.id = `k_${k.owner_id}_${k.id}`;
-      }
-      kandangIdMap[origId] = k.id;
-      validKandangIds.add(k.id);
-      kRows.push({
-        id: k.id,
-        owner_id: k.owner_id,
-        data: k,
-        updated_at: new Date().toISOString()
-      });
-    }
-    if (kRows.length > 0) {
-      await sbUpsert('flokio_kandang', kRows);
-    }
-
-    // 4. Merge Flok
-    const localF = await getAllRecords(db, 'flok');
-    const validFlokIds = new Set();
-    const fRows = [];
-    for (const f of localF) {
-      if (!f || !f.id || f.id === 'flok_k01_4') continue;
-      const mappedKId = kandangIdMap[f.kandang_id] || f.kandang_id;
-      if (!mappedKId || !validKandangIds.has(mappedKId)) continue;
-      f.kandang_id = mappedKId;
-      if (!f.owner_id || !validOwnerIds.has(f.owner_id)) {
-        const parentK = kRows.find(kr => kr.id === mappedKId);
-        f.owner_id = parentK ? parentK.owner_id : firstLocalOwnerId;
-      }
-      validFlokIds.add(f.id);
-      fRows.push({
-        id: f.id,
-        kandang_id: f.kandang_id,
-        owner_id: f.owner_id,
-        data: f,
-        updated_at: new Date().toISOString()
-      });
-    }
-    if (fRows.length > 0) {
-      await sbUpsert('flokio_flok', fRows);
-    }
-
-    // 5. Merge Catatan Harian
-    const localLogs = await getAllRecords(db, 'catatan_harian');
-    const logRows = [];
-    for (const l of localLogs) {
-      if (!l || !l.id || !l.flok_id || !validFlokIds.has(l.flok_id)) continue;
-      logRows.push({
-        id: l.id,
-        flok_id: l.flok_id,
-        umur_hari: Number(l.umur_hari) || 0,
-        data: l,
-        updated_at: new Date().toISOString()
-      });
-    }
-    if (logRows.length > 0) {
-      await sbUpsert('flokio_catatan_harian', logRows);
-    }
-
-    // 6. Merge Master Passcode (jika belum ada di cloud)
-    const cloudPass = await sbSelect('flokio_settings', 'key=eq.master_passcode&limit=1');
-    if (cloudPass && cloudPass.length === 0) {
-      const mpRec = await getRecord(db, 'settings', 'master_passcode');
-      if (mpRec && mpRec._val) {
-        await sbUpsert('flokio_settings', {
-          key: 'master_passcode',
-          data: { _val: mpRec._val },
-          updated_at: new Date().toISOString()
-        });
-      }
-    }
-
-    try { localStorage.setItem(MIGRATION_FLAG, 'true'); } catch (_) {}
-    console.log(`[FlokioMigration] MERGE SUKSES! +${ownerRows.length} owner baru, ${akRows.length} anak kandang, ${kRows.length} kandang, ${fRows.length} flok, ${logRows.length} catatan harian digabungkan ke Supabase!`);
-  } catch (err) {
-    console.warn('[FlokioMigration] Gagal migrasi otomatis:', err);
-  }
 }
 
 function putRecord(db, storeName, data) {
@@ -828,15 +683,11 @@ window.FlokioDB = {
     return true;
   },
 
-  // ---------- HAPUS OWNER BERSIH TOTAL (CASCADE DELETE CLOUD + LOKAL) ----------
-  deleteOwner: async (ownerId) => {
+  // ---------- BERSIHKAN CACHE LOKAL MILIK SATU OWNER ----------
+  purgeLocalOwnerData: async (ownerId) => {
     if (!ownerId) return false;
     const db = await openDB();
 
-    // 1. Hapus di Supabase (PostgreSQL ON DELETE CASCADE otomatis hapus anak_kandang, kandang, flok, catatan_harian!)
-    await sbDelete('flokio_owners', `id=eq.${encodeURIComponent(ownerId)}`);
-
-    // 2. Hapus bersih seluruh data turunan di cache lokal IndexedDB
     const localK = await getAllRecords(db, 'kandang');
     const ownerKIds = new Set(localK.filter(k => k.owner_id === ownerId).map(k => k.id));
     for (const kId of ownerKIds) {
@@ -851,24 +702,58 @@ window.FlokioDB = {
 
     const localLogs = await getAllRecords(db, 'catatan_harian');
     for (const l of localLogs) {
-      if (ownerFIds.has(l.flok_id)) {
+      if (ownerFIds.has(l.flok_id) || l.owner_id === ownerId) {
         await deleteRecord(db, 'catatan_harian', l.id);
       }
     }
 
-    // Bersihkan dari cache daftar anak kandang lokal
+    purgePendingSyncForOwner(ownerId, ownerKIds, ownerFIds);
+
     const akRec = await getRecord(db, 'settings', 'anak_kandang_list');
     const akArr = akRec && Array.isArray(akRec._val) ? akRec._val : [];
-    const cleanedAK = akArr.filter(a => a.owner_id !== ownerId);
-    await putRecord(db, 'settings', { key: 'anak_kandang_list', _val: cleanedAK });
+    await putRecord(db, 'settings', { key: 'anak_kandang_list', _val: akArr.filter(a => a.owner_id !== ownerId) });
 
-    // Bersihkan dari cache daftar owner lokal
     const owRec = await getRecord(db, 'settings', 'owner_accounts_list');
     const owArr = owRec && Array.isArray(owRec._val) ? owRec._val : [];
     const cleanedOw = owArr.filter(o => o.id !== ownerId);
     await putRecord(db, 'settings', { key: 'owner_accounts_list', _val: cleanedOw });
     try { localStorage.setItem('flokio_owner_accounts', JSON.stringify(cleanedOw)); } catch (_) {}
 
+    const curOw = await getRecord(db, 'settings', 'owner_account');
+    const curOwVal = curOw && curOw._val ? curOw._val : curOw;
+    if (curOwVal && curOwVal.id === ownerId) {
+      await putRecord(db, 'settings', { key: 'owner_account', _val: null });
+    }
+
+    const curPj = await getRecord(db, 'settings', 'current_penjaga');
+    const curPjVal = curPj && curPj._val ? curPj._val : curPj;
+    if (curPjVal && curPjVal.owner_id === ownerId) {
+      await deleteRecord(db, 'settings', 'current_penjaga');
+    }
+
+    invalidateCloudCache();
+    return true;
+  },
+
+  // ---------- HAPUS OWNER BERSIH TOTAL (EXPLICIT + CASCADE DELETE CLOUD & LOKAL) ----------
+  deleteOwner: async (ownerId) => {
+    if (!ownerId) return false;
+    const encOid = encodeURIComponent(ownerId);
+
+    // 1. Hapus eksplisit seluruh data turunan di Supabase sebelum hapus owner (aman meski FK/Cascade belum diset)
+    const cloudFloks = await sbSelect('flokio_flok', `owner_id=eq.${encOid}&select=id`, true);
+    if (Array.isArray(cloudFloks)) {
+      for (const f of cloudFloks) {
+        if (f && f.id) await sbDelete('flokio_catatan_harian', `flok_id=eq.${encodeURIComponent(f.id)}`);
+      }
+    }
+    await sbDelete('flokio_flok', `owner_id=eq.${encOid}`);
+    await sbDelete('flokio_kandang', `owner_id=eq.${encOid}`);
+    await sbDelete('flokio_anak_kandang', `owner_id=eq.${encOid}`);
+    await sbDelete('flokio_owners', `id=eq.${encOid}`);
+
+    // 2. Hapus bersih seluruh data & antrean sinkronisasi lokal
+    await window.FlokioDB.purgeLocalOwnerData(ownerId);
     return true;
   },
 
