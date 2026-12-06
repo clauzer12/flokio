@@ -14,10 +14,14 @@ let selectedLokasiFilter = 'all'; // 'all' | nama lokasi spesifik (misal: 'Ciner
 let activeFloor = 1;             // 'all' (Gabungan Total 1 Kandang) | 1..5 (Lantai spesifik)
 let kandangFloorFloks = [];      // Semua flok aktif di kandang yang dipilih (1 per lantai)
 let kandangFloorLogsMap = {};    // Map flok.id -> dailyLogs[] untuk kalkulasi gabungan cepat
+let kandangHarvestedFloks = [];  // Daftar flok yang sudah dipanen (Arsip Siklus Owner)
+let selectedHistoryFlokId = null; // ID flok panen yang sedang dibuka Owner (null = siklus berjalan)
 let activeFlok = null;
 let dailyLogs = [];
-let currentInputUmur = 16;       // Umur yang sedang aktif di-inspect / di-input (1 s.d. 35)
+let currentInputUmur = 16;       // Umur yang sedang aktif di-inspect / di-input (1 s.d. 42)
 let currentWeekTab = 2;          // Default Minggu 2 (H8-14)
+const MAX_CYCLE_DAYS = 42;
+const MAX_CYCLE_WEEKS = 6;
 let pakanUnit = 'kg';            // 'kg' | 'sak'
 let panenMode = 'jarang';        // 'jarang' | 'total'
 let lastHarvestReportText = '';
@@ -106,6 +110,12 @@ async function getOwnerKandangs() {
 
   // 1. Ambil kandang khusus milik owner aktif ini langsung dari Cloud DB / Cache
   let myK = (await FlokioDB.getKandangsByOwner(oid)) || [];
+
+  // Isolasi ketat: Anak Kandang hanya boleh melihat & memilih kandang yang di-assign ke dirinya
+  if (currentRole === 'kandang') {
+    const assignedId = currentPenjaga && currentPenjaga.kandang_id;
+    return assignedId ? myK.filter(k => k && k.id === assignedId) : [];
+  }
 
   // 2. Jika Owner baru belum punya kandang sama sekali, buatkan otomatis Kandang 01 bersih khusus owner ini
   if (myK.length === 0 && currentRole === 'owner') {
@@ -336,8 +346,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Set umur input ke hari data terbaru atau hari ke-1
     if (dailyLogs.length > 0) {
       const maxUmur = Math.max(...dailyLogs.map(l => l.umur_hari));
-      currentInputUmur = maxUmur;
-      currentWeekTab = Math.min(5, Math.ceil(maxUmur / 7));
+      currentInputUmur = Math.min(MAX_CYCLE_DAYS, maxUmur);
+      currentWeekTab = Math.min(MAX_CYCLE_WEEKS, Math.ceil(currentInputUmur / 7));
     } else {
       currentInputUmur = 1;
       currentWeekTab = 1;
@@ -495,9 +505,16 @@ async function reloadAppData() {
 
   kandangFloorFloks = [];
   kandangFloorLogsMap = {};
+  kandangHarvestedFloks = [];
 
   if (activeKandangId) {
-    kandangFloorFloks = await FlokioDB.getActiveFloksByKandang(activeKandangId, getActiveOwnerId());
+    const allFloksK = (await FlokioDB.getFloksByKandang(activeKandangId, getActiveOwnerId())) || [];
+    kandangFloorFloks = allFloksK
+      .filter(f => f && f.status_siklus === 'berjalan')
+      .sort((a, b) => (Number(a.lantai) || 1) - (Number(b.lantai) || 1));
+    kandangHarvestedFloks = allFloksK
+      .filter(f => f && f.status_siklus === 'panen')
+      .sort((a, b) => new Date(b.panen_total?.waktu_panen || b.tanggal_chickin || 0) - new Date(a.panen_total?.waktu_panen || a.tanggal_chickin || 0));
 
     // Muat catatan harian semua lantai SECARA PARALEL (jauh lebih cepat!)
     await Promise.all(kandangFloorFloks.map(async (f) => {
@@ -513,12 +530,23 @@ async function reloadAppData() {
       kandangFloorLogsMap[f.id] = await FlokioDB.getDailyLogsByFlok(f.id);
     }));
 
-    if (activeFloor === 'all') {
-      activeFlok = kandangFloorFloks[0] || null;
+    const histFlok = (currentRole === 'owner' && selectedHistoryFlokId)
+      ? kandangHarvestedFloks.find(f => f.id === selectedHistoryFlokId)
+      : null;
+
+    if (histFlok) {
+      activeFlok = histFlok;
+      kandangFloorLogsMap[histFlok.id] = await FlokioDB.getDailyLogsByFlok(histFlok.id);
     } else {
-      activeFlok = kandangFloorFloks.find(f => (Number(f.lantai) || 1) === Number(activeFloor)) || null;
+      selectedHistoryFlokId = null;
+      if (activeFloor === 'all') {
+        activeFlok = kandangFloorFloks[0] || null;
+      } else {
+        activeFlok = kandangFloorFloks.find(f => (Number(f.lantai) || 1) === Number(activeFloor)) || null;
+      }
     }
   } else {
+    selectedHistoryFlokId = null;
     activeFlok = null;
   }
 
@@ -527,6 +555,57 @@ async function reloadAppData() {
   } else {
     dailyLogs = [];
   }
+  renderHistoryFlokSelectors();
+}
+
+function renderHistoryFlokSelectors() {
+  const sel = document.getElementById('rekapHistoryFlokSelect');
+  const emptyBox = document.getElementById('emptyStateHistoryBox');
+
+  if (sel) {
+    if (currentRole === 'owner' && kandangHarvestedFloks.length > 0) {
+      let opts = `<option value="">🟢 Siklus Berjalan${kandangFloorFloks.length === 0 ? ' (Kosong)' : ''}</option>`;
+      kandangHarvestedFloks.forEach(f => {
+        const lInfo = f.lantai ? ` Lt.${f.lantai}` : '';
+        const ipInfo = f.panen_total?.ip ? ` • IP ${f.panen_total.ip}` : '';
+        const tglInfo = f.panen_total?.tanggal ? ` (${formatDateShort(f.panen_total.tanggal)})` : '';
+        opts += `<option value="${escapeHtml(f.id)}">📜 Arsip Panen Flok #${f.nomor_flok || 1}${lInfo}${tglInfo}${ipInfo}</option>`;
+      });
+      sel.innerHTML = opts;
+      sel.value = selectedHistoryFlokId || '';
+      sel.classList.remove('hidden');
+    } else {
+      sel.classList.add('hidden');
+      sel.innerHTML = '';
+    }
+  }
+
+  if (emptyBox) {
+    if (currentRole === 'owner' && kandangHarvestedFloks.length > 0) {
+      const latest = kandangHarvestedFloks[0];
+      const ipTxt = latest.panen_total?.ip ? ` • IP ${latest.panen_total.ip}` : '';
+      emptyBox.innerHTML = `
+        <button type="button" onclick="onSelectHistoryFlok('${escapeHtml(latest.id)}'); navigateTo('rekap');" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs rounded-xl transition-colors">
+          <span>📜</span> Lihat Riwayat Panen Terakhir (Flok #${latest.nomor_flok || 1}${ipTxt})
+        </button>
+      `;
+      emptyBox.classList.remove('hidden');
+    } else {
+      emptyBox.classList.add('hidden');
+      emptyBox.innerHTML = '';
+    }
+  }
+}
+
+async function onSelectHistoryFlok(flokId) {
+  selectedHistoryFlokId = flokId || null;
+  await reloadAppData();
+  if (activeFlok && dailyLogs.length > 0) {
+    const maxU = Math.max(...dailyLogs.map(l => l.umur_hari));
+    currentWeekTab = Math.min(MAX_CYCLE_WEEKS, Math.ceil(maxU / 7));
+    switchWeek(currentWeekTab);
+  }
+  renderAllViews();
 }
 
 // Pindah tab lantai (atau ke mode Gabungan Total 1 Kandang)
@@ -541,7 +620,7 @@ function selectFloor(floorVal) {
   renderAllViews();
   if (activeFloor !== 'all' && activeFlok) {
     const maxU = dailyLogs.length > 0 ? Math.max(...dailyLogs.map(l => l.umur_hari)) : 1;
-    selectUmur(Math.min(35, maxU));
+    selectUmur(Math.min(MAX_CYCLE_DAYS, maxU));
   }
 }
 
@@ -590,12 +669,12 @@ function renderFloorSwitcher() {
   }
 }
 
-// Inisialisasi Opsi Umur 1 s.d. 35
+// Inisialisasi Opsi Umur 1 s.d. 42
 function initUmurDropdown() {
   const sel = document.getElementById('selectUmurInput');
   if (!sel) return;
   sel.innerHTML = '';
-  for (let i = 1; i <= 35; i++) {
+  for (let i = 1; i <= MAX_CYCLE_DAYS; i++) {
     const opt = document.createElement('option');
     opt.value = i;
     opt.text = `Hari ke-${i}`;
@@ -1459,13 +1538,48 @@ async function renderManajemenAnakKandang() {
             <p class="text-[10px] text-slate-500">Tugas: <strong>${escapeHtml(kName)} (${lantaiLabel})</strong>${ak.wa && ak.wa !== '-' ? ' • WA: ' + escapeHtml(ak.wa) : ''}</p>
           </div>
         </div>
-        <button type="button" onclick="deleteAnakKandang('${ak.id}')" class="text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1 rounded-lg text-xs font-bold transition-colors border border-rose-200/60" title="Hapus akun anak kandang">
-          🗑️ Hapus
-        </button>
+        <div class="flex items-center gap-1.5 flex-shrink-0">
+          <button type="button" onclick="promptGantiPinAnakKandang('${ak.id}')" class="text-sky-700 hover:text-sky-900 hover:bg-sky-50 px-2 py-1 rounded-lg text-xs font-bold transition-colors border border-sky-200/80" title="Ubah PIN anak kandang">
+            🔑 PIN
+          </button>
+          <button type="button" onclick="deleteAnakKandang('${ak.id}')" class="text-rose-600 hover:text-rose-800 hover:bg-rose-50 px-2 py-1 rounded-lg text-xs font-bold transition-colors border border-rose-200/60" title="Hapus akun anak kandang">
+            🗑️ Hapus
+          </button>
+        </div>
       </div>
     `;
   });
   listContainer.innerHTML = html;
+}
+
+async function promptGantiPinAnakKandang(akId) {
+  if (currentRole !== 'owner') {
+    alert('⛔ Akses Ditolak: Hanya Owner yang dapat mengubah PIN Anak Kandang.');
+    return;
+  }
+  if (FlokioDB.clearCache) FlokioDB.clearCache();
+  const oid = getActiveOwnerId();
+  const allAK = (await FlokioDB.getSetting('anak_kandang_list')) || [];
+  const target = allAK.find(a => a && a.id === akId && a.owner_id === oid);
+  if (!target) {
+    alert('Data akun Anak Kandang tidak ditemukan.');
+    return;
+  }
+
+  const newPin = prompt(`Masukkan PIN Baru untuk "${target.nama}" (4 digit angka):`, target.pin || '');
+  if (!newPin) return;
+  const trimmed = newPin.trim();
+  if (trimmed.length !== 4 || isNaN(trimmed)) {
+    alert('PIN harus berupa 4 digit angka (misal: 1234)!');
+    return;
+  }
+
+  target.pin = trimmed;
+  await FlokioDB.saveAnakKandang(target);
+  await renderManajemenAnakKandang();
+  renderBerandaAnakKandangList();
+  renderAkunView();
+  showToast(`🔑 PIN "${target.nama}" berhasil diubah menjadi ${trimmed} & tersimpan ke Cloud!`);
 }
 
 async function updateModalAKFloorOptions() {
@@ -1857,7 +1971,7 @@ function computeFlokMetrics(flok, logs) {
   let runningBW = Number(flok.bobot_doc_gram) || 42;
   const maxLoggedUmur = logs.length > 0 ? Math.max(...logs.map(l => l.umur_hari)) : 1;
 
-  for (let day = 1; day <= 35; day++) {
+  for (let day = 1; day <= MAX_CYCLE_DAYS; day++) {
     const log = logsByUmur[day];
     const dateStr = addDaysToDateStr(flok.tanggal_chickin, day - 1);
 
@@ -2039,8 +2153,18 @@ function renderAllViews() {
 
   if (cardTotal) cardTotal.classList.add('hidden');
 
-  if (!activeFlok || activeFlok.status_siklus === 'panen') {
+  const isViewingHistory = currentRole === 'owner' && !!selectedHistoryFlokId && activeFlok && activeFlok.status_siklus === 'panen';
+  if (!activeFlok || (activeFlok.status_siklus === 'panen' && !isViewingHistory)) {
     if (cardEmpty) cardEmpty.classList.remove('hidden');
+    const emptyDesc = document.getElementById('cardFlokEmptyStateDesc');
+    const btnEmptyChickin = document.getElementById('btnEmptyStateChickin');
+    if (currentRole === 'owner') {
+      if (emptyDesc) emptyDesc.innerText = 'Data kandang masih bersih dan belum ada siklus pemeliharaan berjalan. Silakan mulai siklus baru dari awal (Hari ke-1 DOC).';
+      if (btnEmptyChickin) btnEmptyChickin.classList.remove('hidden');
+    } else {
+      if (emptyDesc) emptyDesc.innerText = 'Kandang sedang dalam masa kosong / sanitasi. Hubungi Owner untuk memulai Chick-in flok baru.';
+      if (btnEmptyChickin) btnEmptyChickin.classList.add('hidden');
+    }
     if (cardOwner) cardOwner.classList.add('hidden');
     if (cardKandang) cardKandang.classList.add('hidden');
     if (ownerAudit) ownerAudit.classList.add('hidden');
@@ -2110,7 +2234,7 @@ function renderAllViews() {
 
   // 1. Render Kartu Flok Owner
   const oFlokBadge = document.getElementById('ownerCardFlokBadge');
-  if (oFlokBadge) oFlokBadge.innerText = `Flok #${activeFlok.nomor_flok}`;
+  if (oFlokBadge) oFlokBadge.innerText = isViewingHistory ? `Flok #${activeFlok.nomor_flok} (Arsip Panen)` : `Flok #${activeFlok.nomor_flok}`;
   const oDoc = document.getElementById('ownerCardDocDate');
   if (oDoc) oDoc.innerText = formatIndoDate(activeFlok.tanggal_chickin);
   const oPopAwal = document.getElementById('ownerCardPopAwal');
@@ -2170,7 +2294,12 @@ function renderAllViews() {
 
   // 5. Render Lembar Rekap Kertas
   const rFlokInfo = document.getElementById('rekapFlokInfo');
-  if (rFlokInfo) rFlokInfo.innerText = `Flok #${activeFlok.nomor_flok} (DOC: ${formatIndoDate(activeFlok.tanggal_chickin)})`;
+  if (rFlokInfo) {
+    const arsipTag = isViewingHistory
+      ? ` • 📜 Arsip Panen${activeFlok.panen_total?.ip ? ' (IP ' + activeFlok.panen_total.ip + ')' : ''}`
+      : '';
+    rFlokInfo.innerText = `Flok #${activeFlok.nomor_flok} (DOC: ${formatIndoDate(activeFlok.tanggal_chickin)})${arsipTag}`;
+  }
   renderRekapTable();
 }
 
@@ -2381,7 +2510,7 @@ function onSelectUmurChange(val) {
 }
 
 function stepUmur(delta) {
-  const next = Math.max(1, Math.min(35, currentInputUmur + delta));
+  const next = Math.max(1, Math.min(MAX_CYCLE_DAYS, currentInputUmur + delta));
   selectUmur(next);
 }
 
@@ -2392,7 +2521,7 @@ function onInputDateChange(newDateStr) {
   const diffTime = pickedDate - chickinDate;
   const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1;
 
-  if (diffDays >= 1 && diffDays <= 35) {
+  if (diffDays >= 1 && diffDays <= MAX_CYCLE_DAYS) {
     selectUmur(diffDays);
   } else {
     showToast(`Tanggal di luar rentang umur siklus (Hari ke-${diffDays}).`);
@@ -2593,7 +2722,7 @@ async function simpanLog(advanceToNext = false) {
     ? 'Tersimpan & Tersinkron ke Cloud!'
     : 'Tersimpan di HP (Offline) — akan otomatis sync saat sinyal ada!';
 
-  if (advanceToNext && currentInputUmur < 35) {
+  if (advanceToNext && currentInputUmur < MAX_CYCLE_DAYS) {
     showToast(`Hari ke-${currentInputUmur} ${cloudSynced ? 'Tersinkron! Lanjut H+' + (currentInputUmur + 1) : 'Tersimpan Offline! Lanjut H+' + (currentInputUmur + 1)}`);
     stepUmur(1);
   } else {
@@ -2604,7 +2733,7 @@ async function simpanLog(advanceToNext = false) {
 // ================= LEMBAR REKAP KERTAS (10 KOLOM FISIK) =================
 function switchWeek(m) {
   currentWeekTab = m;
-  for (let i = 1; i <= 5; i++) {
+  for (let i = 1; i <= MAX_CYCLE_WEEKS; i++) {
     const btn = document.getElementById(`tabM${i}`);
     if (btn) {
       btn.className = i === m
@@ -2903,7 +3032,7 @@ function renderRekapTable() {
         stdActualText.innerHTML = `Aktual: Belum sampling BW • FCR <strong>${metrics.fcr}</strong>`;
       }
     } else {
-      stdTitle.innerText = `Target Standar Minggu 5 (H-35 / Panen)`;
+      stdTitle.innerText = `Target Standar Minggu ${currentWeekTab} (H-${currentWeekTab * 7} / Panen)`;
       stdTargetText.innerText = `Target Panen / Akhir Siklus`;
       stdActualText.innerHTML = `Aktual: BW <strong>${metrics.latestBW}g</strong> • FCR <strong>${metrics.fcr}</strong>`;
     }
@@ -2985,9 +3114,10 @@ function generatePrintAllContent() {
   const metrics = computeFlokMetrics(activeFlok, dailyLogs);
   const dayRecords = metrics.dayRecords;
 
+  const maxWeeksPrint = (metrics.maxLoggedUmur > 35) ? MAX_CYCLE_WEEKS : 5;
   let allWeeksHtml = '';
 
-  for (let w = 1; w <= 5; w++) {
+  for (let w = 1; w <= maxWeeksPrint; w++) {
     const startDay = ((w - 1) * 7) + 1;
     const endDay = w * 7;
 
@@ -3186,7 +3316,10 @@ async function executePrint(scope) {
     await populatePrintHeader(`Minggu ke-${currentWeekTab} (Hari ke-${startDay} s.d. ${endDay})`);
     document.body.setAttribute('data-print-mode', 'current');
   } else {
-    await populatePrintHeader('Seluruh Siklus (Minggu 1 s.d. 5 / Hari 1 s.d. 35)');
+    const mPreview = computeFlokMetrics(activeFlok, dailyLogs);
+    const maxD = mPreview.maxLoggedUmur > 35 ? 42 : 35;
+    const maxW = mPreview.maxLoggedUmur > 35 ? 6 : 5;
+    await populatePrintHeader(`Seluruh Siklus (Minggu 1 s.d. ${maxW} / Hari 1 s.d. ${maxD})`);
     generatePrintAllContent();
     document.body.setAttribute('data-print-mode', 'all');
   }
@@ -3385,6 +3518,10 @@ function recalcChickinMultiFloorTotal() {
 }
 
 async function openModalChickin() {
+  if (currentRole !== 'owner') {
+    alert('⛔ Akses Ditolak: Hanya akun Owner yang berhak memulai Chick-in flok baru.');
+    return;
+  }
   if (!activeKandangId) {
     alert('Silakan buat gedung kandang terlebih dahulu di menu Kandang sebelum memulai Chick-in.');
     return;
@@ -3445,6 +3582,11 @@ function closeModalChickin() {
 }
 
 async function submitChickin() {
+  if (currentRole !== 'owner') {
+    alert('⛔ Akses Ditolak: Hanya akun Owner yang berhak melakukan Chick-in.');
+    return;
+  }
+  selectedHistoryFlokId = null;
   const flokNum = parseInt(document.getElementById('inputFlokNumber').value) || 1;
   const tglDoc = document.getElementById('inputChickinDate').value || new Date().toISOString().split('T')[0];
   const bwDoc = parseFloat(document.getElementById('inputChickinBobotDOC').value) || 42;
@@ -3570,6 +3712,10 @@ async function resetSiklusFlokKeAwal() {
 
 // ================= MODAL PANEN & INDEKS PERFORMA (IP) — SUPPORT GABUNGAN 1 KANDANG =================
 function openModalPanen() {
+  if (currentRole !== 'owner') {
+    alert('⛔ Akses Ditolak: Hanya akun Owner yang berhak mencatat Panen.');
+    return;
+  }
   const numFloors = Math.max(1, Number(activeKandangObj?.jumlah_lantai) || 1);
   const isCombinedMode = numFloors > 1 && kandangFloorFloks.length > 0 && activeFloor === 'all';
 
@@ -3660,6 +3806,10 @@ function recalcPanenTotalAvg() {
 }
 
 async function submitPanen() {
+  if (currentRole !== 'owner') {
+    alert('⛔ Akses Ditolak: Hanya akun Owner yang berhak mencatat Panen.');
+    return;
+  }
   if (!activeFlok) return;
 
   if (panenMode === 'jarang') {
@@ -3870,6 +4020,7 @@ function copyHasilPanenWA() {
 async function onSelectKandang(kandangId) {
   if (!kandangId) return;
   activeKandangId = kandangId;
+  selectedHistoryFlokId = null;
   activeFloor = currentRole === 'owner' ? 'all' : 1;
   await reloadAppData();
   const kName = activeKandangObj ? activeKandangObj.nama : 'Kandang';
@@ -4041,27 +4192,46 @@ async function renderKandangScreen() {
   const isUnlimited = maxK >= 50;
 
   if (summary) {
-    summary.innerText = list.length === 0 ? 'Status: Bersih (Belum Ada Kandang Terdaftar)' : `Total: ${list.length} Kandang Terdaftar`;
+    if (currentRole !== 'owner') {
+      summary.innerText = list.length === 0 ? 'Belum Ada Kandang Tugas' : 'Kandang Penugasan Anda';
+    } else {
+      summary.innerText = list.length === 0 ? 'Status: Bersih (Belum Ada Kandang Terdaftar)' : `Total: ${list.length} Kandang Terdaftar`;
+    }
   }
 
   if (badgeSlotK) {
-    badgeSlotK.innerText = isUnlimited ? `${list.length} Kandang (Unlimited)` : `${list.length} / ${maxK} Kandang (${tierInfo.badge})`;
-    badgeSlotK.className = (!isUnlimited && list.length >= maxK)
-      ? 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200'
-      : 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200';
+    if (currentRole !== 'owner') {
+      badgeSlotK.classList.add('hidden');
+    } else {
+      badgeSlotK.classList.remove('hidden');
+      badgeSlotK.innerText = isUnlimited ? `${list.length} Kandang (Unlimited)` : `${list.length} / ${maxK} Kandang (${tierInfo.badge})`;
+      badgeSlotK.className = (!isUnlimited && list.length >= maxK)
+        ? 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-800 border border-rose-200'
+        : 'text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200';
+    }
   }
 
   if (list.length === 0) {
-    container.innerHTML = `
-      <div class="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3">
-        <span class="text-3xl block">🏢</span>
-        <h4 class="text-sm font-bold text-slate-800">Belum Ada Kandang Terdaftar</h4>
-        <p class="text-xs text-slate-500 max-w-sm mx-auto">Akun Owner Anda baru dibuat. Belum ada data gedung kandang. Klik tombol <strong>"+ Tambah Kandang"</strong> di bawah atau di pojok kanan atas untuk mendaftarkan gedung kandang pertama Anda.</p>
-        <button type="button" onclick="openModalTambahKandang()" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors">
-          <span>➕</span> Tambah Kandang Pertama
-        </button>
-      </div>
-    `;
+    if (currentRole !== 'owner') {
+      container.innerHTML = `
+        <div class="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-2">
+          <span class="text-3xl block">🏢</span>
+          <h4 class="text-sm font-bold text-slate-800">Belum Ada Kandang Tugas</h4>
+          <p class="text-xs text-slate-500 max-w-sm mx-auto">Kandang penugasan Anda belum tersedia atau sudah dihapus oleh Owner. Silakan hubungi Owner untuk memperbarui penugasan kandang Anda.</p>
+        </div>
+      `;
+    } else {
+      container.innerHTML = `
+        <div class="bg-slate-50 border border-dashed border-slate-300 rounded-2xl p-8 text-center space-y-3">
+          <span class="text-3xl block">🏢</span>
+          <h4 class="text-sm font-bold text-slate-800">Belum Ada Kandang Terdaftar</h4>
+          <p class="text-xs text-slate-500 max-w-sm mx-auto">Akun Owner Anda baru dibuat. Belum ada data gedung kandang. Klik tombol <strong>"+ Tambah Kandang"</strong> di bawah atau di pojok kanan atas untuk mendaftarkan gedung kandang pertama Anda.</p>
+          <button type="button" onclick="openModalTambahKandang()" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-colors">
+            <span>➕</span> Tambah Kandang Pertama
+          </button>
+        </div>
+      `;
+    }
     return;
   }
 
@@ -4173,7 +4343,7 @@ async function renderKandangScreen() {
           <button onclick="onSelectKandang('${escapeHtml(k.id)}'); navigateTo('beranda');" class="flex-1 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs rounded-xl transition-colors flex items-center justify-center gap-1.5">
             <span>📝</span> Buka Lembar Kerja
           </button>
-          ${isKosong ? `
+          ${currentRole === 'owner' ? (isKosong ? `
             <button onclick="onSelectKandang('${escapeHtml(k.id)}'); openModalChickin();" class="px-3 py-2 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl transition-colors flex items-center gap-1">
               <span>🐣</span> Chick-in
             </button>
@@ -4181,7 +4351,7 @@ async function renderKandangScreen() {
             <button onclick="onSelectKandang('${escapeHtml(k.id)}'); openModalPanen();" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs rounded-xl transition-colors flex items-center gap-1">
               <span>⚖️</span> Panen
             </button>
-          `}
+          `) : ''}
         </div>
       </div>
     `;

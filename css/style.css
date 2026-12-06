@@ -160,7 +160,9 @@ body {
 
   #appShell,
   main,
-  #screenRekap {
+  #screenRekap,
+  #rekapTableCard,
+  #rekapTableCard .overflow-x-auto {
     display: block !important;
     width: 100% !important;
     max-width: 100% !important;

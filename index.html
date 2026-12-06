@@ -502,11 +502,12 @@
           </div>
           <div>
             <h4 class="text-sm font-bold text-slate-800" id="cardFlokEmptyStateTitle">Kandang Bersih (Belum Ada Flok Aktif)</h4>
-            <p class="text-xs text-slate-500 max-w-sm mx-auto mt-1">Data kandang masih bersih dan belum ada siklus pemeliharaan berjalan. Silakan mulai siklus baru dari awal (Hari ke-1 DOC).</p>
+            <p id="cardFlokEmptyStateDesc" class="text-xs text-slate-500 max-w-sm mx-auto mt-1">Data kandang masih bersih dan belum ada siklus pemeliharaan berjalan. Silakan mulai siklus baru dari awal (Hari ke-1 DOC).</p>
           </div>
-          <button onclick="openModalChickin()" class="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all">
+          <button id="btnEmptyStateChickin" onclick="openModalChickin()" class="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs rounded-xl shadow-xs transition-all">
             <span>🐣</span> Mulai Chick-in Flok Baru
           </button>
+          <div id="emptyStateHistoryBox" class="hidden pt-1"></div>
         </div>
 
         <!-- QUICK NAV TO LEMBAR REKAP (HANYA UNTUK OWNER) -->
@@ -515,7 +516,7 @@
             <div class="w-10 h-10 rounded-xl bg-sky-50 text-sky-700 flex items-center justify-center font-bold text-base">📊</div>
             <div>
               <h5 class="text-xs font-bold text-slate-800">Lembar Rekapitulasi Flok (Audit Kertas 10 Kolom)</h5>
-              <p class="text-[11px] text-slate-500">Buka tabel mingguan lengkap (M1–M5) flok berjalan</p>
+              <p class="text-[11px] text-slate-500">Buka tabel mingguan lengkap (M1–M6) & riwayat panen</p>
             </div>
           </div>
           <span class="text-slate-400 text-sm font-bold">›</span>
@@ -762,14 +763,17 @@
       <!-- ========================================================================= -->
       <section id="screenRekap" class="screen-view p-4 space-y-4 flex-1 hidden fade-in">
         <!-- HEADER WEB SCREEN (DISEMBUNYIKAN SAAT PRINT) -->
-        <div class="flex items-center justify-between no-print">
+        <div class="flex flex-wrap items-center justify-between gap-2 no-print">
           <div>
             <h3 class="text-sm font-bold text-slate-900">Lembar Rekapitulasi Flok (Audit Kertas)</h3>
             <p class="text-[11px] text-slate-500"><span id="rekapKandangLabel">Kandang 01</span> • <strong id="rekapFlokInfo">Kandang Bersih (Belum Ada Flok Aktif)</strong></p>
           </div>
-          <button onclick="openModalPrintChoice()" class="text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1 active:scale-95 transition-all">
-            🖨️ Cetak / PDF
-          </button>
+          <div class="flex items-center gap-2">
+            <select id="rekapHistoryFlokSelect" onchange="onSelectHistoryFlok(this.value)" class="hidden text-[11px] font-bold text-slate-700 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-[#3B5166]"></select>
+            <button onclick="openModalPrintChoice()" class="text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl border border-slate-200 flex items-center gap-1 active:scale-95 transition-all">
+              🖨️ Cetak / PDF
+            </button>
+          </div>
         </div>
 
         <!-- BAR NAVIGASI LANTAI DI REKAP -->
@@ -828,13 +832,14 @@
           </div>
         </div>
 
-        <!-- Weekly Tabs M1 - M5 (DISEMBUNYIKAN SAAT PRINT) -->
+        <!-- Weekly Tabs M1 - M6 (DISEMBUNYIKAN SAAT PRINT) -->
         <div class="flex gap-1.5 overflow-x-auto pb-1 text-xs no-print">
           <button id="tabM1" onclick="switchWeek(1)" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 bg-white border border-slate-200">M1 (H1-7)</button>
           <button id="tabM2" onclick="switchWeek(2)" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#3B5166] text-white shadow-xs">M2 (H8-14)</button>
           <button id="tabM3" onclick="switchWeek(3)" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 bg-white border border-slate-200">M3 (H15-21)</button>
           <button id="tabM4" onclick="switchWeek(4)" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 bg-white border border-slate-200">M4 (H22-28)</button>
           <button id="tabM5" onclick="switchWeek(5)" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 bg-white border border-slate-200">M5 (H29-35)</button>
+          <button id="tabM6" onclick="switchWeek(6)" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 bg-white border border-slate-200">M6 (H36-42)</button>
         </div>
 
         <!-- BANNER KOMPARASI STANDAR VS REALISASI AKTUAL MINGGU AKTIF (DISEMBUNYIKAN SAAT PRINT) -->
@@ -1766,15 +1771,15 @@
           </div>
         </button>
 
-        <!-- Pilihan 2: Seluruh Siklus M1 - M5 -->
+        <!-- Pilihan 2: Seluruh Siklus M1 - M6 -->
         <button type="button" onclick="executePrint('all')" class="w-full text-left p-3.5 rounded-2xl border-2 border-slate-200 hover:border-[#3B5166] hover:bg-slate-50 transition-all group flex items-start gap-3 active:scale-[0.98]">
           <span class="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-800 flex items-center justify-center font-bold text-base flex-shrink-0 group-hover:bg-[#3B5166] group-hover:text-white transition-colors">📑</span>
           <div class="flex-1">
             <div class="flex items-center justify-between">
               <span class="text-xs font-bold text-slate-900 group-hover:text-[#3B5166]">Cetak Rekap Seluruh Siklus</span>
-              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">M1 – M5</span>
+              <span class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-sky-100 text-sky-800">M1 – M6</span>
             </div>
-            <p class="text-[10px] text-slate-500 mt-0.5">Semua minggu (Hari 1–35) berurutan + ringkasan performa kumulatif.</p>
+            <p class="text-[10px] text-slate-500 mt-0.5">Semua minggu (Hari 1–42) berurutan + ringkasan performa kumulatif.</p>
           </div>
         </button>
       </div>
@@ -1847,8 +1852,8 @@
     Aksi Berhasil
   </div>
 
-  <!-- Application Scripts (Bust Cache v35 - Clean Owner Deletion & Anti-Resurrection Hardening) -->
-  <script src="./js/db.js?v=35"></script>
-  <script src="./js/app.js?v=35"></script>
+  <!-- Application Scripts (Bust Cache v36 - Role Lock, Kandang Filter AK, 42 Hari & Riwayat Panen, Ganti PIN AK, Print Fix) -->
+  <script src="./js/db.js?v=36"></script>
+  <script src="./js/app.js?v=36"></script>
 </body>
 </html>
