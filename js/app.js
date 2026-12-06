@@ -2295,10 +2295,12 @@ function renderAllViews() {
   // 5. Render Lembar Rekap Kertas
   const rFlokInfo = document.getElementById('rekapFlokInfo');
   if (rFlokInfo) {
+    const isCombinedRekap = activeFloor === 'all' && kandangFloorFloks.length > 1 && !isViewingHistory;
+    const gabTag = isCombinedRekap ? ` • Gabungan ${kandangFloorFloks.length} Lantai` : '';
     const arsipTag = isViewingHistory
       ? ` • 📜 Arsip Panen${activeFlok.panen_total?.ip ? ' (IP ' + activeFlok.panen_total.ip + ')' : ''}`
       : '';
-    rFlokInfo.innerText = `Flok #${activeFlok.nomor_flok} (DOC: ${formatIndoDate(activeFlok.tanggal_chickin)})${arsipTag}`;
+    rFlokInfo.innerText = `Flok #${activeFlok.nomor_flok}${gabTag} (DOC: ${formatIndoDate(activeFlok.tanggal_chickin)})${arsipTag}`;
   }
   renderRekapTable();
 }
@@ -2744,6 +2746,112 @@ function switchWeek(m) {
   renderRekapTable();
 }
 
+// Helper terpadu: ambil metrik Rekap/PDF (gabungan seluruh lantai jika Total Kandang aktif)
+function getActiveRekapMetrics() {
+  const isViewingHistory = currentRole === 'owner' && !!selectedHistoryFlokId && activeFlok && activeFlok.status_siklus === 'panen';
+  if (isViewingHistory || activeFloor !== 'all' || kandangFloorFloks.length <= 1) {
+    return computeFlokMetrics(activeFlok, dailyLogs);
+  }
+
+  const perFloor = kandangFloorFloks.map(f => computeFlokMetrics(f, kandangFloorLogsMap[f.id] || []));
+  let populasiAwal = 0, totalMati = 0, totalPakanPakai = 0, totalPakanMasuk = 0;
+  let sisaStokPakan = 0, sisaAyam = 0, totalPanenJarangEkor = 0, totalPanenJarangKg = 0;
+  let maxLoggedUmur = 1, bwSum = 0, bwPop = 0;
+
+  for (const m of perFloor) {
+    populasiAwal += Number(m.populasiAwal) || 0;
+    totalMati += Number(m.totalMati) || 0;
+    totalPakanPakai += Number(m.totalPakanPakai) || 0;
+    totalPakanMasuk += Number(m.totalPakanMasuk) || 0;
+    sisaStokPakan += Number(m.sisaStokPakan) || 0;
+    sisaAyam += Number(m.sisaAyam) || 0;
+    totalPanenJarangEkor += Number(m.totalPanenJarangEkor) || 0;
+    totalPanenJarangKg += Number(m.totalPanenJarangKg) || 0;
+    if ((Number(m.maxLoggedUmur) || 1) > maxLoggedUmur) maxLoggedUmur = Number(m.maxLoggedUmur) || 1;
+    const flBW = Number(m.latestBW) || 0;
+    if (flBW > 0 && m.sisaAyam > 0) {
+      bwSum += flBW * m.sisaAyam;
+      bwPop += m.sisaAyam;
+    }
+  }
+
+  const latestBW = bwPop > 0 ? Math.round(bwSum / bwPop) : (Number(perFloor[0]?.latestBW) || 42);
+  const deplesiPersen = populasiAwal > 0 ? ((totalMati / populasiAwal) * 100).toFixed(2) : '0.00';
+  const estBiomassaKg = (sisaAyam * (latestBW / 1000)) + totalPanenJarangKg;
+  const fcr = estBiomassaKg > 0 ? (totalPakanPakai / estBiomassaKg).toFixed(2) : '1.05';
+  const umurForIP = Math.max(1, maxLoggedUmur);
+  const estIP = parseFloat(fcr) > 0
+    ? Math.round(((100 - parseFloat(deplesiPersen)) * (latestBW / 1000)) / (parseFloat(fcr) * umurForIP) * 100)
+    : 0;
+
+  const dayRecords = [];
+  for (let d = 0; d < MAX_CYCLE_DAYS; d++) {
+    let hasLog = false, pakanPakaiKg = 0, pakanMasukKg = 0, sisaPakanKg = 0, daySisaAyam = 0;
+    let matiSum = 0, hasMati = false, dayBwSum = 0, dayBwWeight = 0, dayBwSimpleSum = 0, dayBwCnt = 0;
+    let jenisPakan = perFloor[0]?.dayRecords[d]?.jenisPakan || getDefaultFeedForAge(d + 1);
+    const tanggal = perFloor[0]?.dayRecords[d]?.tanggal || '';
+
+    for (const m of perFloor) {
+      const r = m.dayRecords[d];
+      if (!r) continue;
+      sisaPakanKg += Number(r.sisaPakanKg) || 0;
+      daySisaAyam += Number(r.sisaAyam) || 0;
+      if (r.hasLog) {
+        hasLog = true;
+        pakanPakaiKg += Number(r.pakanPakaiKg) || 0;
+        pakanMasukKg += Number(r.pakanMasukKg) || 0;
+        if (r.jenisPakan) jenisPakan = r.jenisPakan;
+        if (r.mati !== '-') { matiSum += Number(r.mati) || 0; hasMati = true; }
+        if (r.bw !== '-') {
+          const bwVal = Number(r.bw) || 0;
+          dayBwSimpleSum += bwVal;
+          dayBwCnt++;
+          if (r.sisaAyam > 0) {
+            dayBwSum += bwVal * r.sisaAyam;
+            dayBwWeight += r.sisaAyam;
+          }
+        }
+      }
+    }
+
+    const fi = (hasLog && daySisaAyam > 0) ? ((pakanPakaiKg * 1000) / daySisaAyam).toFixed(1) : '-';
+    const bw = dayBwCnt > 0 ? Math.round(dayBwWeight > 0 ? (dayBwSum / dayBwWeight) : (dayBwSimpleSum / dayBwCnt)) : '-';
+
+    dayRecords.push({
+      umur: d + 1,
+      tanggal,
+      hasLog,
+      log: null,
+      jenisPakan,
+      pakanPakaiKg,
+      pakanMasukKg,
+      sisaPakanKg,
+      fi,
+      bw,
+      mati: hasLog ? (hasMati ? matiSum : 0) : '-',
+      sisaAyam: daySisaAyam,
+      catatan: ''
+    });
+  }
+
+  return {
+    populasiAwal,
+    totalMati,
+    totalPakanPakai,
+    totalPakanMasuk,
+    sisaStokPakan,
+    sisaAyam,
+    latestBW,
+    deplesiPersen,
+    fcr,
+    estIP,
+    maxLoggedUmur,
+    totalPanenJarangEkor,
+    totalPanenJarangKg,
+    dayRecords
+  };
+}
+
 function renderRekapTable() {
   const tbody = document.getElementById('rekapTableBody');
   const tfoot = document.getElementById('rekapTableFoot');
@@ -2789,7 +2897,7 @@ function renderRekapTable() {
 
   if (rekapStdActualBadge) rekapStdActualBadge.classList.remove('hidden');
 
-  const metrics = computeFlokMetrics(activeFlok, dailyLogs);
+  const metrics = getActiveRekapMetrics();
   const dayRecords = metrics.dayRecords;
 
   const startDay = ((currentWeekTab - 1) * 7) + 1;
@@ -3080,11 +3188,18 @@ async function populatePrintHeader(cakupanText) {
   const signAK = document.getElementById('printSignAKName');
   const signOwner = document.getElementById('printSignOwnerName');
 
+  const numFloors = Math.max(1, Number(activeKandangObj?.jumlah_lantai) || 1);
+  const isCombinedPrint = activeFloor === 'all' && kandangFloorFloks.length > 1 && !(currentRole === 'owner' && selectedHistoryFlokId);
+  const floorPrintLabel = numFloors > 1
+    ? (isCombinedPrint ? ` (Gabungan ${kandangFloorFloks.length} Lantai)` : ` (Lantai ${Number(activeFlok?.lantai) || Number(activeFloor) || 1})`)
+    : '';
+  const mHeader = activeFlok ? getActiveRekapMetrics() : null;
+
   if (metaOwner) metaOwner.innerText = ownerName;
-  if (metaKandang) metaKandang.innerText = kandangName;
+  if (metaKandang) metaKandang.innerText = `${kandangName}${floorPrintLabel}`;
   if (metaFlok) metaFlok.innerText = activeFlok ? (activeFlok.nama_flok || `Flok #${activeFlok.nomor_flok || activeFlok.id}`) : '-';
   if (metaDOC) metaDOC.innerText = activeFlok ? formatIndoDate(activeFlok.tanggal_chickin) : '-';
-  if (metaPopulasi) metaPopulasi.innerText = activeFlok ? `${Number(activeFlok.populasi_awal).toLocaleString('id-ID')} Ekor` : '-';
+  if (metaPopulasi) metaPopulasi.innerText = mHeader ? `${Number(mHeader.populasiAwal).toLocaleString('id-ID')} Ekor` : '-';
   if (metaCakupan) metaCakupan.innerText = cakupanText;
 
   const now = new Date();
@@ -3111,7 +3226,7 @@ function generatePrintAllContent() {
   const container = document.getElementById('rekapPrintAllContainer');
   if (!container || !activeFlok) return;
 
-  const metrics = computeFlokMetrics(activeFlok, dailyLogs);
+  const metrics = getActiveRekapMetrics();
   const dayRecords = metrics.dayRecords;
 
   const maxWeeksPrint = (metrics.maxLoggedUmur > 35) ? MAX_CYCLE_WEEKS : 5;
@@ -3316,7 +3431,7 @@ async function executePrint(scope) {
     await populatePrintHeader(`Minggu ke-${currentWeekTab} (Hari ke-${startDay} s.d. ${endDay})`);
     document.body.setAttribute('data-print-mode', 'current');
   } else {
-    const mPreview = computeFlokMetrics(activeFlok, dailyLogs);
+    const mPreview = getActiveRekapMetrics();
     const maxD = mPreview.maxLoggedUmur > 35 ? 42 : 35;
     const maxW = mPreview.maxLoggedUmur > 35 ? 6 : 5;
     await populatePrintHeader(`Seluruh Siklus (Minggu 1 s.d. ${maxW} / Hari 1 s.d. ${maxD})`);
